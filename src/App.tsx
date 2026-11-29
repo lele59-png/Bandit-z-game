@@ -7,11 +7,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
 import { GameOverModal, PauseModal, VictoryModal } from './components/GameModals';
 import { LaptopTerminal } from './components/LaptopTerminal';
+import { MultiplayerModal } from './components/MultiplayerModal';
 import { TitleScreen } from './components/TitleScreen';
 import { GameEngine } from './game/GameEngine';
-import { HudSnapshot, SaveProgress } from './game/types';
+import { ConnectionStatus, multiplayer } from './game/multiplayer';
+import { HudSnapshot, RoomSnapshot, SaveProgress } from './game/types';
 
 const SAVE_KEY = 'bandit_breach_3d_save_v1';
+const CALLSIGN_KEY = 'bandit_player_name_v1';
 
 function loadSavedProgress(): SaveProgress {
   try {
@@ -36,6 +39,25 @@ function loadSavedProgress(): SaveProgress {
   };
 }
 
+function loadSavedCallsign(): string {
+  try {
+    const saved = localStorage.getItem(CALLSIGN_KEY);
+    if (saved && saved.trim().length > 0) return saved.trim().slice(0, 20);
+  } catch {
+    // Ignore
+  }
+  return `Operative-${Math.floor(10 + Math.random() * 89)}`;
+}
+
+function getInitialRoomParam(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('room') ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
 function tryLockLandscapeOrientation() {
   try {
     const orient = screen.orientation as unknown as {
@@ -54,6 +76,7 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
 
   const initialSave = useRef<SaveProgress>(loadSavedProgress());
+  const initialRoomParam = useRef<string>(getInitialRoomParam());
 
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
@@ -80,6 +103,24 @@ export default function App() {
   const [terminalLevel, setTerminalLevel] = useState<number>(
     initialSave.current.highestUnlockedLevel
   );
+
+  // Multiplayer state
+  const [multiplayerOpen, setMultiplayerOpen] = useState<boolean>(
+    () => initialRoomParam.current.length > 0
+  );
+  const [playerName, setPlayerName] = useState<string>(loadSavedCallsign);
+  const [room, setRoom] = useState<RoomSnapshot | null>(null);
+  const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
+  const [connStatus, setConnStatus] = useState<ConnectionStatus>('disconnected');
+  const [mpError, setMpError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CALLSIGN_KEY, playerName);
+    } catch {
+      // Ignore
+    }
+  }, [playerName]);
 
   // Enforce permanent landscape container geometry when device/window is portrait
   useEffect(() => {
@@ -122,6 +163,15 @@ export default function App() {
       onOpenTerminal: (lvl) => {
         setTerminalLevel(lvl);
       },
+      onLocalLevelSolved: (lvl) => {
+        multiplayer.sendLevelSolved(lvl);
+      },
+      onLocalEmp: (sector, x, y, z) => {
+        multiplayer.sendEmpTriggered(sector, x, y, z);
+      },
+      onLocalSectorChanged: (sector, lvl) => {
+        multiplayer.sendSectorChanged(sector, lvl);
+      },
     });
     engineRef.current = engine;
 
@@ -130,6 +180,59 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  // Bind multiplayer client listeners
+  useEffect(() => {
+    multiplayer.setEvents({
+      onStatusChange: (status) => {
+        setConnStatus(status);
+      },
+      onRoomChange: (nextRoom, myId) => {
+        setRoom(nextRoom);
+        setMyPlayerId(myId);
+        setMpError(null);
+        const engine = engineRef.current;
+        if (!engine) return;
+        if (nextRoom) {
+          engine.syncRemotePlayers(nextRoom.players, myId);
+          engine.applyRemoteRoomProgress(nextRoom.clearedLevels, nextRoom.activeLevel);
+        } else {
+          engine.syncRemotePlayers([], myId);
+        }
+      },
+      onRemotePlayerState: (players, myId) => {
+        engineRef.current?.syncRemotePlayers(players, myId);
+      },
+      onError: (msg) => {
+        setMpError(msg);
+      },
+      onRemoteLevelSolved: ({ level, solvedBy, solvedById }) => {
+        if (solvedById && solvedById === multiplayer.getMyPlayerId()) return;
+        engineRef.current?.markLevelSolved(level, true, solvedBy);
+      },
+      onRemoteEmp: ({ playerId, playerName: sender, sector, x, y, z }) => {
+        engineRef.current?.applyRemoteEmp(sector, x, y, z, playerId, sender);
+      },
+      onRemoteSectorChanged: ({ playerName: sender, sector }) => {
+        engineRef.current?.showStatusNotice(`${sender} berpindah ke Sektor ${sector}.`);
+      },
+    });
+
+    return () => {
+      multiplayer.dispose();
+    };
+  }, []);
+
+  // Broadcast local operative position & animation state at 20Hz while in a room
+  useEffect(() => {
+    if (!room) return;
+    const timer = window.setInterval(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      multiplayer.sendPlayerState(engine.getLocalSyncState());
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [room]);
 
   const handleStart = useCallback(() => {
     tryLockLandscapeOrientation();
@@ -188,6 +291,38 @@ export default function App() {
     engineRef.current?.resetProgress();
   }, []);
 
+  const handleMoveKey = useCallback(
+    (code: 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD', pressed: boolean) => {
+      engineRef.current?.setVirtualKey(code, pressed);
+    },
+    []
+  );
+
+  const handleJump = useCallback(() => {
+    engineRef.current?.triggerJump();
+  }, []);
+
+  const handleDash = useCallback(() => {
+    engineRef.current?.triggerDash();
+  }, []);
+
+  const handleEmp = useCallback(() => {
+    engineRef.current?.triggerEmpAction();
+  }, []);
+
+  const handleInteract = useCallback(() => {
+    engineRef.current?.triggerInteract();
+  }, []);
+
+  const handleOpenMultiplayer = useCallback(() => {
+    setMpError(null);
+    setMultiplayerOpen(true);
+  }, []);
+
+  const handleCloseMultiplayer = useCallback(() => {
+    setMultiplayerOpen(false);
+  }, []);
+
   const landscapeStyle: React.CSSProperties = isPortrait
     ? {
         position: 'fixed',
@@ -215,10 +350,12 @@ export default function App() {
           <TitleScreen
             highestUnlockedLevel={hud.highestUnlockedLevel}
             clearedCount={hud.clearedLevels.length}
+            multiplayerRoom={room}
             onStart={handleStart}
             onSelectSector={handleSelectSector}
             onUnlockAllSectors={handleUnlockAll}
             onResetProgress={handleResetProgress}
+            onOpenMultiplayer={handleOpenMultiplayer}
           />
         )}
 
@@ -226,10 +363,17 @@ export default function App() {
         {hud.phase === 'playing' && (
           <GameHUD
             hud={hud}
+            multiplayerRoom={room}
             onOpenTerminal={handleOpenTerminal}
+            onOpenMultiplayer={handleOpenMultiplayer}
             onToggleMute={handleToggleMute}
             onPause={handlePause}
             onSelectSector={handleSelectSector}
+            onMoveKey={handleMoveKey}
+            onJump={handleJump}
+            onDash={handleDash}
+            onEmp={handleEmp}
+            onInteract={handleInteract}
           />
         )}
 
@@ -273,6 +417,24 @@ export default function App() {
             onTitle={handleReturnTitle}
           />
         )}
+
+        {/* Multiplayer WiFi / Hotspot & Custom Room Modal */}
+        <MultiplayerModal
+          isOpen={multiplayerOpen}
+          onClose={handleCloseMultiplayer}
+          room={room}
+          myPlayerId={myPlayerId}
+          connectionStatus={connStatus}
+          errorMessage={mpError}
+          playerName={playerName}
+          onPlayerNameChange={setPlayerName}
+          currentProgress={{
+            clearedLevels: hud.clearedLevels,
+            activeLevel: hud.activeLevel,
+            currentSector: hud.currentSector,
+          }}
+          initialRoomQuery={initialRoomParam.current}
+        />
       </div>
     </div>
   );

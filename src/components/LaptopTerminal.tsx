@@ -212,7 +212,12 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
         {/* Laptop Top Bezel */}
         <div className="flex items-center justify-between px-4 py-2.5 bg-[#121923] border-b border-slate-700/80">
           <div className="flex items-center gap-3">
-            <Laptop className="w-5 h-5 text-emerald-400" />
+            <img
+              src="/src/assets/images/bandit_z_icon_1795989854924.jpg"
+              alt="Bandit Z Hacking"
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-lg border border-rose-500/60 bg-[#05080d] object-cover shrink-0"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs font-bold tracking-wider text-emerald-400">

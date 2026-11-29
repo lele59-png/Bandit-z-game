@@ -4,7 +4,7 @@ import { audio } from './audio';
 import { BANDIT_LEVELS, SECTORS, getSectorForLevel } from './banditLevels';
 import { OperativeRig, createOperativeModel } from './models';
 import { ProceduralTexturePack, createProceduralTextures } from './textures';
-import { GamePhase, HudSnapshot } from './types';
+import { GamePhase, HudSnapshot, RemotePlayerState } from './types';
 import { BuiltSectorWorld, buildSectorWorld } from './worldBuilder';
 
 const _moveVec = new THREE.Vector3();
@@ -12,6 +12,7 @@ const _camDesired = new THREE.Vector3();
 const _camLookTarget = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
+const _remoteEmpOrigin = new THREE.Vector3();
 
 interface ParticleSlot {
   active: boolean;
@@ -30,6 +31,27 @@ interface DroneBolt {
   mesh: THREE.Mesh;
 }
 
+interface RemotePlayerActor {
+  id: string;
+  name: string;
+  colorHex: number;
+  sector: number;
+  rig: OperativeRig;
+  labelSprite: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  currentPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  currentYaw: number;
+  targetYaw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  grounded: boolean;
+  inTerminal: boolean;
+  hp: number;
+  empVisualTimer: number;
+}
+
 export class GameEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -44,6 +66,9 @@ export class GameEngine {
 
   private textures!: ProceduralTexturePack;
   private operative!: OperativeRig;
+  private remoteActors = new Map<string, RemotePlayerActor>();
+  private latestRemoteStates: RemotePlayerState[] = [];
+  private localPlayerId: string | null = null;
   private world: BuiltSectorWorld | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
@@ -99,6 +124,9 @@ export class GameEngine {
 
   private onHudUpdate: (snapshot: HudSnapshot) => void;
   private onOpenTerminal: (level: number) => void;
+  private onLocalLevelSolved?: (level: number) => void;
+  private onLocalEmp?: (sector: number, x: number, y: number, z: number) => void;
+  private onLocalSectorChanged?: (sector: number, level: number) => void;
   private lastHudPush = 0;
 
   constructor(
@@ -111,11 +139,17 @@ export class GameEngine {
     callbacks: {
       onHudUpdate: (snapshot: HudSnapshot) => void;
       onOpenTerminal: (level: number) => void;
+      onLocalLevelSolved?: (level: number) => void;
+      onLocalEmp?: (sector: number, x: number, y: number, z: number) => void;
+      onLocalSectorChanged?: (sector: number, level: number) => void;
     }
   ) {
     this.container = container;
     this.onHudUpdate = callbacks.onHudUpdate;
     this.onOpenTerminal = callbacks.onOpenTerminal;
+    this.onLocalLevelSolved = callbacks.onLocalLevelSolved;
+    this.onLocalEmp = callbacks.onLocalEmp;
+    this.onLocalSectorChanged = callbacks.onLocalSectorChanged;
 
     this.highestUnlockedLevel = initialProgress.highestUnlockedLevel;
     initialProgress.clearedLevels.forEach((l) => this.clearedLevels.add(l));
@@ -237,6 +271,7 @@ export class GameEngine {
     this.activeLevel =
       spawnAtLevel !== undefined ? spawnAtLevel : sector.levelRange[0];
 
+    this.disposeAllRemoteActors();
     if (this.world) {
       this.scene.remove(this.world.group);
       this.world.dispose();
@@ -262,6 +297,11 @@ export class GameEngine {
 
     this.operative = createOperativeModel(this.textures, sector.accentColor);
     this.scene.add(this.operative.root);
+
+    // Re-create remote human squadmates with fresh texture pack
+    if (this.latestRemoteStates.length > 0) {
+      this.syncRemotePlayers(this.latestRemoteStates, this.localPlayerId);
+    }
 
     // Position operative at spawn or near requested level terminal
     const targetNode = this.world.terminals.find((t) => t.level === this.activeLevel);
@@ -298,13 +338,16 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  public jumpToSector(sectorId: number, level?: number) {
+  public jumpToSector(sectorId: number, level?: number, suppressNetwork = false) {
     audio.unlock();
     const sector = SECTORS.find((s) => s.id === sectorId) || SECTORS[0];
     const targetLvl = level ?? sector.levelRange[0];
     this.buildSector(sectorId, targetLvl);
     this.phase = 'playing';
     this.setStatus(`Memasuki ${sector.name} — Target: Bandit ${String(targetLvl).padStart(2, '0')}`);
+    if (!suppressNetwork) {
+      this.onLocalSectorChanged?.(sectorId, targetLvl);
+    }
     this.pushHud(true);
   }
 
@@ -341,7 +384,7 @@ export class GameEngine {
     }
   }
 
-  public markLevelSolved(level: number) {
+  public markLevelSolved(level: number, isRemote = false, solvedByName?: string) {
     const firstClear = !this.clearedLevels.has(level);
     this.clearedLevels.add(level);
     if (firstClear) {
@@ -374,6 +417,10 @@ export class GameEngine {
 
     audio.playAccessGranted();
 
+    if (!isRemote) {
+      this.onLocalLevelSolved?.(level);
+    }
+
     if (level >= 33) {
       this.phase = 'victory';
       this.score += 2000;
@@ -381,15 +428,25 @@ export class GameEngine {
       return;
     }
 
+    if (isRemote && this.phase === 'terminal') {
+      this.activeLevel = Math.max(this.activeLevel, nextLevel);
+      this.setStatus(
+        `${solvedByName ?? 'Squad'} meretas Bandit ${String(level).padStart(2, '0')}! Gerbang terbuka.`
+      );
+      this.pushHud(true);
+      return;
+    }
+
     this.activeLevel = nextLevel;
     const nextSector = getSectorForLevel(nextLevel);
-    if (nextSector.id !== this.currentSector) {
+    if (nextSector.id !== this.currentSector && !isRemote) {
       this.phase = 'playing';
       this.buildSector(nextSector.id, nextLevel);
       this.setStatus(`Gerbang Sektor ${nextSector.id} terbuka! Melanjutkan ke Bandit ${String(nextLevel).padStart(2, '0')}.`);
     } else {
-      this.phase = 'playing';
-      this.setStatus(`Blast Gate Bandit ${String(level).padStart(2, '0')} terbuka! Maju ke node berikutnya.`);
+      if (!isRemote) this.phase = 'playing';
+      const prefix = isRemote && solvedByName ? `${solvedByName} membuka ` : '';
+      this.setStatus(`${prefix}Blast Gate Bandit ${String(level).padStart(2, '0')} terbuka!`);
     }
     this.pushHud(true);
   }
@@ -426,6 +483,36 @@ export class GameEngine {
   public setMuted(muted: boolean) {
     audio.setMuted(muted);
     this.pushHud(true);
+  }
+
+  public setVirtualKey(code: 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD', pressed: boolean) {
+    audio.unlock();
+    if (this.phase !== 'playing') {
+      this.heldKeys.delete(code);
+      return;
+    }
+    if (pressed) this.heldKeys.add(code);
+    else this.heldKeys.delete(code);
+  }
+
+  public triggerJump() {
+    audio.unlock();
+    if (this.phase === 'playing') this.jumpJustPressed = true;
+  }
+
+  public triggerDash() {
+    audio.unlock();
+    if (this.phase === 'playing') this.dashJustPressed = true;
+  }
+
+  public triggerEmpAction() {
+    audio.unlock();
+    if (this.phase === 'playing') this.empJustPressed = true;
+  }
+
+  public triggerInteract() {
+    audio.unlock();
+    if (this.phase === 'playing') this.interactJustPressed = true;
   }
 
   private setStatus(msg: string) {
@@ -467,6 +554,7 @@ export class GameEngine {
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
     audio.playEmpPulse();
     this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), 0x38bdf8, 18);
+    this.onLocalEmp?.(this.currentSector, this.playerPos.x, this.playerPos.y, this.playerPos.z);
 
     if (this.world) {
       let stunned = 0;
@@ -489,6 +577,229 @@ export class GameEngine {
       }
       if (stunned > 0) {
         this.setStatus(`Pulsa EMP melumpuhkan ${stunned} Sentinel Drone selama 5 detik!`);
+      }
+    }
+  }
+
+  public showStatusNotice(msg: string) {
+    this.setStatus(msg);
+    this.pushHud(true);
+  }
+
+  public getLocalSyncState() {
+    return {
+      sector: this.currentSector,
+      x: Number(this.playerPos.x.toFixed(3)),
+      y: Number(this.playerPos.y.toFixed(3)),
+      z: Number(this.playerPos.z.toFixed(3)),
+      yaw: Number(this.playerYaw.toFixed(3)),
+      vx: Number(this.playerVel.x.toFixed(2)),
+      vy: Number(this.playerVel.y.toFixed(2)),
+      vz: Number(this.playerVel.z.toFixed(2)),
+      grounded: this.grounded,
+      inTerminal: this.phase === 'terminal',
+      hp: Math.round(this.hp),
+    };
+  }
+
+  public applyRemoteRoomProgress(clearedLevels: number[], activeLevel: number) {
+    let changed = false;
+    for (const lvl of clearedLevels) {
+      if (!this.clearedLevels.has(lvl)) {
+        this.clearedLevels.add(lvl);
+        changed = true;
+        if (this.world) {
+          const term = this.world.terminals.find((t) => t.level === lvl);
+          if (term) {
+            term.cleared = true;
+            term.rig.beaconMat.color.setHex(0x22c55e);
+            term.rig.beaconMat.emissive.setHex(0x22c55e);
+            (term.rig.haloRing.material as THREE.MeshBasicMaterial).color.setHex(0x22c55e);
+          }
+          const gate = this.world.gates.find((g) => g.levelRequired === lvl);
+          if (gate) {
+            gate.rig.statusMat.color.setHex(0x22c55e);
+            gate.rig.statusMat.emissive.setHex(0x22c55e);
+            gate.rig.laserField.visible = false;
+          }
+        }
+      }
+    }
+    if (activeLevel > this.highestUnlockedLevel && activeLevel <= 33) {
+      this.highestUnlockedLevel = activeLevel;
+      changed = true;
+    }
+    if (changed) {
+      this.pushHud(true);
+    }
+  }
+
+  public applyRemoteEmp(
+    sector: number,
+    x: number,
+    y: number,
+    z: number,
+    playerId?: string,
+    playerName?: string
+  ) {
+    if (playerId) {
+      const actor = this.remoteActors.get(playerId);
+      if (actor) {
+        actor.empVisualTimer = 0.45;
+      }
+    }
+    if (sector !== this.currentSector || !this.world) return;
+
+    _remoteEmpOrigin.set(x, y, z);
+    audio.playEmpPulse();
+    this.spawnBurst(_remoteEmpOrigin.clone().add(new THREE.Vector3(0, 1, 0)), 0x38bdf8, 16);
+
+    for (const drone of this.world.drones) {
+      if (drone.rig.root.position.distanceTo(_remoteEmpOrigin) < 8.5) {
+        drone.stunTimer = 5.0;
+        drone.windupTimer = 0;
+        drone.rig.stunSparkGroup.visible = true;
+        drone.rig.eyeMat.color.setHex(0x38bdf8);
+        drone.rig.eyeMat.emissive.setHex(0x38bdf8);
+      }
+    }
+    for (const laser of this.world.lasers) {
+      if (Math.abs(laser.zPos - z) < 7.5) {
+        laser.disabledTimer = 5.0;
+        laser.mesh.visible = false;
+      }
+    }
+    if (playerName) {
+      this.setStatus(`${playerName} mengaktifkan Pulsa EMP!`);
+    }
+  }
+
+  private createNameplateSprite(name: string, colorHex: number): {
+    sprite: THREE.Sprite;
+    texture: THREE.CanvasTexture;
+  } {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 64);
+
+    // Rounded dark pill badge for clear readability in 3D space
+    ctx.fillStyle = 'rgba(6, 11, 18, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(12, 12, 232, 40, 12);
+    ctx.fill();
+
+    const hexStr = '#' + colorHex.toString(16).padStart(6, '0');
+    ctx.strokeStyle = hexStr;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = hexStr;
+    ctx.beginPath();
+    ctx.arc(34, 32, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = 'bold 21px monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(name.slice(0, 14), 50, 33);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(0, 2.08, 0);
+    sprite.scale.set(1.65, 0.41, 1);
+    return { sprite, texture };
+  }
+
+  private disposeRemoteActor(actor: RemotePlayerActor) {
+    this.scene.remove(actor.rig.root);
+    actor.labelTexture.dispose();
+    actor.labelSprite.material.dispose();
+    actor.rig.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      if (mesh.material) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          // Do not dispose shared texture pack maps; only dispose materials
+          m.dispose();
+        }
+      }
+    });
+  }
+
+  private disposeAllRemoteActors() {
+    for (const actor of this.remoteActors.values()) {
+      this.disposeRemoteActor(actor);
+    }
+    this.remoteActors.clear();
+  }
+
+  public syncRemotePlayers(players: RemotePlayerState[], myPlayerId: string | null) {
+    this.localPlayerId = myPlayerId;
+    this.latestRemoteStates = players;
+
+    const incomingIds = new Set<string>();
+    for (const p of players) {
+      if (myPlayerId && p.id === myPlayerId) continue;
+      incomingIds.add(p.id);
+
+      let actor = this.remoteActors.get(p.id);
+      if (!actor && this.textures) {
+        const rig = createOperativeModel(this.textures, p.colorHex);
+        const { sprite, texture } = this.createNameplateSprite(p.name, p.colorHex);
+        rig.root.add(sprite);
+        rig.root.position.set(p.x, p.y, p.z);
+        rig.root.rotation.y = p.yaw;
+        this.scene.add(rig.root);
+        actor = {
+          id: p.id,
+          name: p.name,
+          colorHex: p.colorHex,
+          sector: p.sector,
+          rig,
+          labelSprite: sprite,
+          labelTexture: texture,
+          currentPos: new THREE.Vector3(p.x, p.y, p.z),
+          targetPos: new THREE.Vector3(p.x, p.y, p.z),
+          currentYaw: p.yaw,
+          targetYaw: p.yaw,
+          vx: p.vx,
+          vy: p.vy,
+          vz: p.vz,
+          grounded: p.grounded,
+          inTerminal: p.inTerminal,
+          hp: p.hp,
+          empVisualTimer: 0,
+        };
+        this.remoteActors.set(p.id, actor);
+      }
+
+      if (actor) {
+        actor.sector = p.sector;
+        actor.targetPos.set(p.x, p.y, p.z);
+        actor.targetYaw = p.yaw;
+        actor.vx = p.vx;
+        actor.vy = p.vy;
+        actor.vz = p.vz;
+        actor.grounded = p.grounded;
+        actor.inTerminal = p.inTerminal;
+        actor.hp = p.hp;
+        actor.rig.root.visible = p.sector === this.currentSector;
+      }
+    }
+
+    for (const [id, actor] of this.remoteActors.entries()) {
+      if (!incomingIds.has(id)) {
+        this.disposeRemoteActor(actor);
+        this.remoteActors.delete(id);
       }
     }
   }
@@ -640,6 +951,8 @@ export class GameEngine {
       this.updateAmbientScene(dt, elapsed);
     }
 
+    this.updateRemotePlayers(dt, elapsed);
+
     this.renderer.render(this.scene, this.camera);
 
     const now = performance.now();
@@ -696,6 +1009,88 @@ export class GameEngine {
       this.operative.rightElbow.rotation.x = THREE.MathUtils.damp(this.operative.rightElbow.rotation.x, -1.05, 10, dt);
       this.operative.headGroup.rotation.x = THREE.MathUtils.damp(this.operative.headGroup.rotation.x, 0.28, 8, dt);
       this.operative.spineGroup.rotation.x = THREE.MathUtils.damp(this.operative.spineGroup.rotation.x, 0.08, 8, dt);
+    }
+  }
+
+  private updateRemotePlayers(dt: number, elapsed: number) {
+    for (const actor of this.remoteActors.values()) {
+      const visible = actor.sector === this.currentSector;
+      actor.rig.root.visible = visible;
+      if (!visible) continue;
+
+      actor.currentPos.x = THREE.MathUtils.damp(actor.currentPos.x, actor.targetPos.x, 14, dt);
+      actor.currentPos.y = THREE.MathUtils.damp(actor.currentPos.y, actor.targetPos.y, 14, dt);
+      actor.currentPos.z = THREE.MathUtils.damp(actor.currentPos.z, actor.targetPos.z, 14, dt);
+      actor.rig.root.position.copy(actor.currentPos);
+
+      let diff = actor.targetYaw - actor.currentYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      actor.currentYaw += diff * (1 - Math.exp(-14 * dt));
+      actor.rig.root.rotation.y = actor.currentYaw;
+
+      if (actor.empVisualTimer > 0) {
+        actor.empVisualTimer -= dt;
+        const prog = 1 - actor.empVisualTimer / 0.45;
+        const scale = 1 + prog * 9.5;
+        actor.rig.empRing.scale.set(scale, scale, 1);
+        (actor.rig.empRing.material as THREE.MeshBasicMaterial).opacity = (1 - prog) * 0.85;
+      } else {
+        (actor.rig.empRing.material as THREE.MeshBasicMaterial).opacity = 0;
+      }
+
+      const speed = Math.hypot(actor.vx, actor.vz);
+      const speedRatio = Math.min(1, speed / 7.6);
+      const phase = elapsed * 11.5;
+
+      if (actor.inTerminal) {
+        actor.rig.laptopGroup.visible = true;
+        actor.rig.laptopLid.rotation.x = THREE.MathUtils.damp(actor.rig.laptopLid.rotation.x, -0.32, 10, dt);
+        actor.rig.leftArm.rotation.x = THREE.MathUtils.damp(actor.rig.leftArm.rotation.x, -0.58, 10, dt);
+        actor.rig.rightArm.rotation.x = THREE.MathUtils.damp(actor.rig.rightArm.rotation.x, -0.58, 10, dt);
+        actor.rig.leftElbow.rotation.x = THREE.MathUtils.damp(actor.rig.leftElbow.rotation.x, -1.05, 10, dt);
+        actor.rig.rightElbow.rotation.x = THREE.MathUtils.damp(actor.rig.rightElbow.rotation.x, -1.05, 10, dt);
+        actor.rig.headGroup.rotation.x = THREE.MathUtils.damp(actor.rig.headGroup.rotation.x, 0.28, 8, dt);
+        actor.rig.spineGroup.rotation.x = THREE.MathUtils.damp(actor.rig.spineGroup.rotation.x, 0.08, 8, dt);
+      } else {
+        actor.rig.laptopGroup.visible = false;
+        if (!actor.grounded) {
+          actor.rig.leftLeg.rotation.x = THREE.MathUtils.damp(actor.rig.leftLeg.rotation.x, -0.45, 10, dt);
+          actor.rig.rightLeg.rotation.x = THREE.MathUtils.damp(actor.rig.rightLeg.rotation.x, 0.25, 10, dt);
+          actor.rig.leftKnee.rotation.x = THREE.MathUtils.damp(actor.rig.leftKnee.rotation.x, 0.72, 10, dt);
+          actor.rig.rightKnee.rotation.x = THREE.MathUtils.damp(actor.rig.rightKnee.rotation.x, 0.48, 10, dt);
+          actor.rig.leftArm.rotation.x = THREE.MathUtils.damp(actor.rig.leftArm.rotation.x, -0.55, 10, dt);
+          actor.rig.rightArm.rotation.x = THREE.MathUtils.damp(actor.rig.rightArm.rotation.x, 0.35, 10, dt);
+        } else if (speedRatio > 0.08) {
+          const legSwing = Math.sin(phase) * 0.62 * speedRatio;
+          const armSwing = Math.sin(phase) * 0.52 * speedRatio;
+          actor.rig.bodyGroup.position.y = Math.abs(Math.sin(phase)) * 0.045 * speedRatio;
+          actor.rig.leftLeg.rotation.x = legSwing;
+          actor.rig.rightLeg.rotation.x = -legSwing;
+          actor.rig.leftKnee.rotation.x = Math.max(0.08, -Math.cos(phase) * 0.68 * speedRatio + 0.18);
+          actor.rig.rightKnee.rotation.x = Math.max(0.08, Math.cos(phase) * 0.68 * speedRatio + 0.18);
+          actor.rig.leftArm.rotation.x = -armSwing;
+          actor.rig.rightArm.rotation.x = armSwing * 0.85;
+          actor.rig.leftElbow.rotation.x = -0.52 * speedRatio - 0.12;
+          actor.rig.rightElbow.rotation.x = -0.38 * speedRatio - 0.15;
+          actor.rig.spineGroup.rotation.x = 0.1 * speedRatio;
+          actor.rig.spineGroup.rotation.y = Math.sin(phase) * -0.09 * speedRatio;
+        } else {
+          const breath = Math.sin(elapsed * 2.1);
+          actor.rig.bodyGroup.position.y = THREE.MathUtils.damp(actor.rig.bodyGroup.position.y, breath * 0.006, 8, dt);
+          actor.rig.leftLeg.rotation.x = THREE.MathUtils.damp(actor.rig.leftLeg.rotation.x, 0.03, 10, dt);
+          actor.rig.rightLeg.rotation.x = THREE.MathUtils.damp(actor.rig.rightLeg.rotation.x, -0.03, 10, dt);
+          actor.rig.leftKnee.rotation.x = THREE.MathUtils.damp(actor.rig.leftKnee.rotation.x, 0.04, 10, dt);
+          actor.rig.rightKnee.rotation.x = THREE.MathUtils.damp(actor.rig.rightKnee.rotation.x, 0.04, 10, dt);
+          actor.rig.leftArm.rotation.x = THREE.MathUtils.damp(actor.rig.leftArm.rotation.x, breath * 0.03, 8, dt);
+          actor.rig.rightArm.rotation.x = THREE.MathUtils.damp(actor.rig.rightArm.rotation.x, -breath * 0.02, 8, dt);
+          actor.rig.leftElbow.rotation.x = THREE.MathUtils.damp(actor.rig.leftElbow.rotation.x, -0.14, 10, dt);
+          actor.rig.rightElbow.rotation.x = THREE.MathUtils.damp(actor.rig.rightElbow.rotation.x, -0.22, 10, dt);
+          actor.rig.spineGroup.rotation.x = THREE.MathUtils.damp(actor.rig.spineGroup.rotation.x, breath * 0.015, 8, dt);
+          actor.rig.spineGroup.rotation.y = THREE.MathUtils.damp(actor.rig.spineGroup.rotation.y, 0, 8, dt);
+          actor.rig.headGroup.rotation.x = THREE.MathUtils.damp(actor.rig.headGroup.rotation.x, breath * 0.02, 8, dt);
+        }
+      }
     }
   }
 
@@ -1214,6 +1609,7 @@ export class GameEngine {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
 
+    this.disposeAllRemoteActors();
     if (this.world) this.world.dispose();
     if (this.textures) this.textures.dispose();
     this.renderer.dispose();

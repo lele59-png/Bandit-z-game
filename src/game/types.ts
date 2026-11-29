@@ -90,3 +90,48 @@ export interface SaveProgress {
   score: number;
   unlockedPasswords: Record<number, string>;
 }
+
+export interface RemotePlayerState {
+  id: string;
+  name: string;
+  colorHex: number;
+  sector: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  grounded: boolean;
+  inTerminal: boolean;
+  hp: number;
+}
+
+export interface RoomSummary {
+  code: string;
+  roomName: string;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  sector: number;
+  activeLevel: number;
+  createdAt: number;
+}
+
+export interface RoomSnapshot {
+  code: string;
+  roomName: string;
+  hostId: string;
+  activeLevel: number;
+  currentSector: number;
+  clearedLevels: number[];
+  players: RemotePlayerState[];
+}
+
+export interface NetworkInfo {
+  port: number;
+  lanIps: { address: string; interfaceName: string }[];
+  urls: string[];
+}
+
