@@ -38,11 +38,53 @@ jobs:
       - name: Build web (base relatif untuk APK)
         run: bunx vite build --base=./
 
-      - name: Tambah platform Android & Ikon APK Bandit Z
+      - name: Tambah platform Android, Ikon APK Bandit Z & Immersive Fullscreen
         run: |
           npx cap add android
           bunx capacitor-assets generate --android --iconBackgroundColor '#01050E' --iconBackgroundColorDark '#01050E' --splashBackgroundColor '#01050E' --splashBackgroundColorDark '#01050E'
           sed -i 's/android:launchMode="singleTask"/android:launchMode="singleTask" android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's|</style>|    <item name="android:windowFullscreen">true</item>\n    </style>|' android/app/src/main/res/values/styles.xml
+          cat << 'EOF' > android/app/src/main/java/com/lele59/banditprotocol/MainActivity.java
+          package com.lele59.banditprotocol;
+
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              private void enableFullscreen() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  if (controller != null) {
+                      controller.hide(WindowInsetsCompat.Type.systemBars());
+                      controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  }
+              }
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  enableFullscreen();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      enableFullscreen();
+                  }
+              }
+          }
+          EOF
           npx cap sync android
 
       - name: Build APK (debug)

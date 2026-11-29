@@ -1,10 +1,11 @@
 import React from 'react';
-import { Award, Play, RotateCcw, Skull } from 'lucide-react';
+import { ArrowLeft, Award, Play, RotateCcw, Skull, Sliders } from 'lucide-react';
 
 interface ModalProps {
   score: number;
   clearedCount: number;
   onResume?: () => void;
+  onOpenSettings?: () => void;
   onRetry: () => void;
   onTitle: () => void;
 }
@@ -13,6 +14,7 @@ export const PauseModal: React.FC<ModalProps> = ({
   score,
   clearedCount,
   onResume,
+  onOpenSettings,
   onRetry,
   onTitle,
 }) => (
@@ -46,6 +48,15 @@ export const PauseModal: React.FC<ModalProps> = ({
             <span>LANJUTKAN [ESC]</span>
           </button>
         )}
+        {onOpenSettings && (
+          <button
+            onClick={onOpenSettings}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-600/70 bg-cyan-950/70 hover:bg-cyan-900 px-4 py-2.5 font-mono text-sm font-bold text-cyan-200 cursor-pointer"
+          >
+            <Sliders className="w-4 h-4" />
+            <span>PENGATURAN KONTROL &amp; GYRO</span>
+          </button>
+        )}
         <button
           onClick={onRetry}
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2.5 font-mono text-sm text-slate-200 cursor-pointer"
@@ -55,9 +66,10 @@ export const PauseModal: React.FC<ModalProps> = ({
         </button>
         <button
           onClick={onTitle}
-          className="rounded-lg border border-slate-800 bg-transparent hover:bg-slate-800/60 px-4 py-2 font-mono text-xs text-slate-400 cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900/70 hover:bg-slate-800 px-4 py-2 font-mono text-xs text-slate-200 cursor-pointer"
         >
-          KEMBALI KE MENU UTAMA
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>KEMBALI KE MENU UTAMA</span>
         </button>
       </div>
     </div>
@@ -107,9 +119,10 @@ export const GameOverModal: React.FC<ModalProps> = ({
         </button>
         <button
           onClick={onTitle}
-          className="rounded-lg border border-slate-800 bg-transparent hover:bg-slate-900 px-4 py-2 font-mono text-xs text-slate-400 cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900/70 hover:bg-slate-800 px-4 py-2 font-mono text-xs text-slate-200 cursor-pointer"
         >
-          KEMBALI KE MENU UTAMA
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>KEMBALI KE MENU UTAMA</span>
         </button>
       </div>
     </div>
@@ -164,9 +177,10 @@ export const VictoryModal: React.FC<ModalProps> = ({
         </button>
         <button
           onClick={onTitle}
-          className="flex-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2.5 font-mono text-sm text-slate-200 cursor-pointer"
+          className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2.5 font-mono text-sm text-slate-200 cursor-pointer"
         >
-          MENU UTAMA
+          <ArrowLeft className="w-4 h-4" />
+          <span>MENU UTAMA</span>
         </button>
       </div>
     </div>

@@ -96,17 +96,17 @@ export function buildSectorWorld(
 
   const [startLvl, endLvl] = sector.levelRange;
   const levelCount = endLvl - startLvl + 1;
-  const segmentLen = 18;
-  const arenaHalfW = 10.5;
-  const totalLen = levelCount * segmentLen + 18;
-  const minZ = -totalLen + 14;
-  const maxZ = 14;
+  const segmentLen = 28;
+  const arenaHalfW = 18.5;
+  const totalLen = levelCount * segmentLen + 24;
+  const minZ = -totalLen + 18;
+  const maxZ = 18;
 
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
 
   // 1. Massive Subterranean Chasm Abyss Plane (far below main deck, blends into Fog)
-  const abyssGeo = new THREE.PlaneGeometry(360, 360);
+  const abyssGeo = new THREE.PlaneGeometry(540, 540);
   const abyssMat = new THREE.MeshStandardMaterial({
     color: 0x03060a,
     roughness: 0.95,
@@ -150,28 +150,28 @@ export function buildSectorWorld(
   disposableMats.push(trimMat, railMat, accentLineMat);
 
   for (const side of [-1, 1]) {
-    const trimGeo = new THREE.BoxGeometry(0.45, 0.25, totalLen);
+    const trimGeo = new THREE.BoxGeometry(0.55, 0.25, totalLen);
     const trim = new THREE.Mesh(trimGeo, trimMat);
-    trim.position.set(side * (arenaHalfW - 0.2), 0.1, (minZ + maxZ) / 2);
+    trim.position.set(side * (arenaHalfW - 0.25), 0.1, (minZ + maxZ) / 2);
     group.add(trim);
     disposableGeos.push(trimGeo);
 
-    const railGeo = new THREE.BoxGeometry(0.12, 0.95, totalLen);
+    const railGeo = new THREE.BoxGeometry(0.14, 1.0, totalLen);
     const rail = new THREE.Mesh(railGeo, railMat);
-    rail.position.set(side * (arenaHalfW + 0.12), 0.45, (minZ + maxZ) / 2);
+    rail.position.set(side * (arenaHalfW + 0.14), 0.48, (minZ + maxZ) / 2);
     group.add(rail);
     disposableGeos.push(railGeo);
 
-    const neonGeo = new THREE.BoxGeometry(0.08, 0.08, totalLen);
+    const neonGeo = new THREE.BoxGeometry(0.1, 0.08, totalLen);
     const neon = new THREE.Mesh(neonGeo, accentLineMat);
-    neon.position.set(side * (arenaHalfW - 0.48), 0.05, (minZ + maxZ) / 2);
+    neon.position.set(side * (arenaHalfW - 0.58), 0.05, (minZ + maxZ) / 2);
     group.add(neon);
     disposableGeos.push(neonGeo);
   }
 
   // 3. Instanced Mega-Server Skyscrapers flanking the chasm outside playable zone
-  const towerCount = 64;
-  const towerGeo = new THREE.BoxGeometry(4.2, 34, 4.2);
+  const towerCount = 96;
+  const towerGeo = new THREE.BoxGeometry(4.8, 38, 4.8);
   const towerMat = new THREE.MeshStandardMaterial({
     map: textures.serverRackColor,
     roughness: 0.45,
@@ -182,11 +182,11 @@ export function buildSectorWorld(
   for (let i = 0; i < towerCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const row = Math.floor(i / 2);
-    const z = maxZ + 12 - row * 5.8;
-    const x = side * (16.5 + (row % 3) * 6.5);
-    const scaleY = 0.7 + ((i * 37) % 10) * 0.08;
-    dummy.position.set(x, -12 + 17 * scaleY, z);
-    dummy.scale.set(1 + (i % 2) * 0.3, scaleY, 1);
+    const z = maxZ + 14 - row * 5.8;
+    const x = side * (26 + (row % 3) * 8.0);
+    const scaleY = 0.75 + ((i * 37) % 10) * 0.08;
+    dummy.position.set(x, -12 + 19 * scaleY, z);
+    dummy.scale.set(1 + (i % 2) * 0.35, scaleY, 1);
     dummy.rotation.y = (i % 4) * (Math.PI / 2);
     dummy.updateMatrix();
     towerInst.setMatrixAt(i, dummy.matrix);
@@ -199,12 +199,12 @@ export function buildSectorWorld(
 
   // 4. Overhead Arch Ribbons along the Citadel Corridor
   const archCount = levelCount + 2;
-  const archGeo = new THREE.TorusGeometry(arenaHalfW + 1.2, 0.25, 8, 28, Math.PI);
+  const archGeo = new THREE.TorusGeometry(arenaHalfW + 1.5, 0.28, 8, 32, Math.PI);
   const archInst = new THREE.InstancedMesh(archGeo, railMat, archCount);
   for (let i = 0; i < archCount; i++) {
-    dummy.position.set(0, 0.2, 8 - i * segmentLen);
+    dummy.position.set(0, 0.2, 10 - i * segmentLen);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 0.78, 1);
+    dummy.scale.set(1, 0.65, 1);
     dummy.updateMatrix();
     archInst.setMatrixAt(i, dummy.matrix);
   }
@@ -246,22 +246,24 @@ export function buildSectorWorld(
 
   for (let idx = 0; idx < levelCount; idx++) {
     const lvl = startLvl + idx;
-    const zoneZ = -idx * segmentLen - 4;
-    const sideShift = idx % 2 === 0 ? -4.2 : 4.2;
+    const zoneZ = -idx * segmentLen - 5;
+    const sideShift = idx % 2 === 0 ? -7.4 : 7.4;
 
-    // Platforming crates & elevated cyber-catwalk leading to the node
+    // Platforming crates, tactical cover & elevated cyber-catwalk leading to the node
     if (idx > 0) {
-      addPlatform(-sideShift * 0.65, 0, zoneZ + 6.5, 3.2, 1.05, 2.8, crateMat);
-      addPlatform(sideShift * 0.7, 0, zoneZ + 2.5, 4.4, 1.85, 4.2, bridgeMat);
+      addPlatform(-sideShift * 0.72, 0, zoneZ + 9.5, 4.0, 1.1, 3.6, crateMat);
+      addPlatform(sideShift * 0.78, 0, zoneZ + 3.0, 5.8, 1.9, 5.2, bridgeMat);
+      addPlatform(-sideShift * 1.35, 0, zoneZ - 2.0, 3.4, 1.4, 3.4, crateMat);
     } else {
-      addPlatform(-4.6, 0, zoneZ + 4, 2.8, 0.95, 2.6, crateMat);
+      addPlatform(-7.5, 0, zoneZ + 5.5, 3.8, 1.0, 3.4, crateMat);
+      addPlatform(8.2, 0, zoneZ + 2.0, 4.2, 1.4, 3.8, bridgeMat);
     }
 
     // Terminal Station (on elevated platform or recessed bay)
     const termOnPlatform = idx > 0 && idx % 2 === 1;
-    const termX = termOnPlatform ? sideShift * 0.7 : -sideShift * 0.85;
-    const termY = termOnPlatform ? 1.85 : 0;
-    const termZ = zoneZ + (termOnPlatform ? 2.5 : -0.5);
+    const termX = termOnPlatform ? sideShift * 0.78 : -sideShift * 0.92;
+    const termY = termOnPlatform ? 1.9 : 0;
+    const termZ = zoneZ + (termOnPlatform ? 3.0 : -1.0);
 
     const termRig = createServerTerminalNodeModel(textures, sector.accentColor);
     termRig.root.position.set(termX, termY, termZ);
@@ -284,27 +286,27 @@ export function buildSectorWorld(
     });
 
     // Security Blast Gate blocking forward progress past this level
-    const gateZ = zoneZ - 8.5;
-    const gateRig = createBlastGateModel(textures, 6.2);
+    const gateZ = zoneZ - 13.5;
+    const gateRig = createBlastGateModel(textures, 7.4);
     gateRig.root.position.set(0, 0, gateZ);
     group.add(gateRig.root);
 
-    // Side structural walls flanking the Blast Gate so player must pass through the gate
+    // Side structural walls flanking the Blast Gate all the way to the outer guardrails
     for (const s of [-1, 1]) {
-      addPlatform(s * 6.9, 0, gateZ, 7.2, 4.2, 1.1, bridgeMat);
+      addPlatform(s * 11.4, 0, gateZ, 14.4, 4.2, 1.2, bridgeMat);
     }
 
     gates.push({
       levelRequired: lvl,
       zPos: gateZ,
-      halfWidth: 3.1,
+      halfWidth: 3.7,
       rig: gateRig,
       openProgress: isCleared ? 1 : 0,
     });
 
     // Sweeping Laser Hazard in the corridor
     if (idx > 0 || sector.id > 1) {
-      const laserGeo = new THREE.CylinderGeometry(0.055, 0.055, 11.5, 8);
+      const laserGeo = new THREE.CylinderGeometry(0.06, 0.06, 18.0, 8);
       laserGeo.rotateZ(Math.PI / 2);
       const laserMat = new THREE.MeshBasicMaterial({
         color: 0xf43f5e,
@@ -313,7 +315,7 @@ export function buildSectorWorld(
       });
       const laserMesh = new THREE.Mesh(laserGeo, laserMat);
       const baseY = 0.75 + (idx % 2) * 0.4;
-      const lz = zoneZ + 4.8;
+      const lz = zoneZ + 6.5;
       laserMesh.position.set(0, baseY, lz);
       group.add(laserMesh);
       disposableGeos.push(laserGeo);
@@ -323,7 +325,7 @@ export function buildSectorWorld(
         mesh: laserMesh,
         baseY,
         zPos: lz,
-        halfSpanX: 5.75,
+        halfSpanX: 9.0,
         ampY: 0.65,
         speed: sector.laserSpeed,
         phase: idx * 1.3,
@@ -334,9 +336,9 @@ export function buildSectorWorld(
     // Patrol Sentinel Drone
     const droneRig = createSentinelDroneModel(textures);
     const droneHome = new THREE.Vector3(
-      idx % 2 === 0 ? 2.5 : -2.5,
+      idx % 2 === 0 ? 4.4 : -4.4,
       0,
-      zoneZ + 1.0
+      zoneZ + 1.5
     );
     droneRig.root.position.copy(droneHome);
     group.add(droneRig.root);
@@ -345,7 +347,7 @@ export function buildSectorWorld(
       rig: droneRig,
       homePos: droneHome,
       patrolAxis: idx % 2 === 0 ? 'x' : 'z',
-      patrolAmp: 4.2,
+      patrolAmp: 7.2,
       phase: idx * 1.1,
       speed: sector.droneSpeed,
       stunTimer: 0,
@@ -356,9 +358,9 @@ export function buildSectorWorld(
     // Energy / EMP Pickup on side crate or off-angle path
     const pickupKind = idx % 2 === 0 ? 'emp' : 'shield';
     const pickupRig = createPickupModel(pickupKind === 'emp' ? 0x38bdf8 : 0x22c55e);
-    const px = idx === 0 ? -4.6 : -sideShift * 0.65;
-    const py = idx === 0 ? 0.95 : 1.05;
-    const pz = idx === 0 ? zoneZ + 4 : zoneZ + 6.5;
+    const px = idx === 0 ? -7.5 : -sideShift * 0.72;
+    const py = idx === 0 ? 1.0 : 1.1;
+    const pz = idx === 0 ? zoneZ + 5.5 : zoneZ + 9.5;
     pickupRig.root.position.set(px, py, pz);
     group.add(pickupRig.root);
 
@@ -378,10 +380,10 @@ export function buildSectorWorld(
     drones,
     lasers,
     pickups,
-    spawnPoint: new THREE.Vector3(0, 0, 8.5),
+    spawnPoint: new THREE.Vector3(0, 0, 12.0),
     minZ,
     maxZ,
-    maxHalfWidth: arenaHalfW - 0.6,
+    maxHalfWidth: arenaHalfW - 0.7,
     dispose: () => {
       disposableGeos.forEach((g) => g.dispose());
       disposableMats.forEach((m) => m.dispose());

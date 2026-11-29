@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Globe, Play, RotateCcw, Unlock, Users } from 'lucide-react';
+import { Globe, Maximize2, Minimize2, Play, RotateCcw, Sliders, Unlock, Users } from 'lucide-react';
 import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { SECTORS } from '../game/banditLevels';
 import { RoomSnapshot } from '../game/types';
@@ -8,22 +8,28 @@ interface TitleScreenProps {
   highestUnlockedLevel: number;
   clearedCount: number;
   multiplayerRoom: RoomSnapshot | null;
+  isFullscreen: boolean;
   onStart: () => void;
   onSelectSector: (sectorId: number) => void;
   onUnlockAllSectors: () => void;
   onResetProgress: () => void;
   onOpenMultiplayer: () => void;
+  onOpenSettings: () => void;
+  onToggleFullscreen: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   highestUnlockedLevel,
   clearedCount,
   multiplayerRoom,
+  isFullscreen,
   onStart,
   onSelectSector,
   onUnlockAllSectors,
   onResetProgress,
   onOpenMultiplayer,
+  onOpenSettings,
+  onToggleFullscreen,
 }) => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -46,6 +52,30 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           OVERTHEWIRE // PROTOKOL BANDIT 00 → 34
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={onToggleFullscreen}
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-mono cursor-pointer transition-colors ${
+              isFullscreen
+                ? 'border-emerald-500/70 bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900'
+                : 'border-slate-700 bg-slate-900/90 hover:bg-slate-800 text-slate-200'
+            }`}
+            title={isFullscreen ? 'Keluar dari Fullscreen' : 'Masuk Mode Fullscreen'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-cyan-400" />
+            )}
+            <span>{isFullscreen ? 'Fullscreen Aktif' : 'Fullscreen'}</span>
+          </button>
+          <button
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/90 hover:bg-slate-800 px-2.5 py-1 text-[11px] font-mono text-slate-200 cursor-pointer"
+            title="Atur Besar Tombol, Sensitivitas & Gyro"
+          >
+            <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Kontrol &amp; Gyro</span>
+          </button>
           {multiplayerRoom && (
             <button
               onClick={onOpenMultiplayer}

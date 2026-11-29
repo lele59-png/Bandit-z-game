@@ -66,6 +66,22 @@ export interface BanditLevel {
     | 'final_core';
 }
 
+export interface MinimapSnapshot {
+  arenaHalfW: number;
+  minZ: number;
+  maxZ: number;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  camYaw: number;
+  terminals: { x: number; z: number; level: number; cleared: boolean }[];
+  gates: { z: number; halfWidth: number; open: boolean }[];
+  drones: { x: number; z: number; stunned: boolean }[];
+  lasers: { z: number; halfSpanX: number; disabled: boolean }[];
+  pickups: { x: number; z: number; kind: 'emp' | 'shield' }[];
+  teammates: { x: number; z: number; name: string; colorHex: number }[];
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   hp: number;
@@ -82,6 +98,7 @@ export interface HudSnapshot {
   nearbyGateBlocked: boolean;
   statusMessage: string;
   muted: boolean;
+  minimap?: MinimapSnapshot;
 }
 
 export interface SaveProgress {
@@ -136,4 +153,20 @@ export interface NetworkInfo {
   lanIps: { address: string; interfaceName: string }[];
   urls: string[];
 }
+
+export interface ControlSettings {
+  buttonScale: number;
+  lookSensitivity: number;
+  gyroEnabled: boolean;
+  gyroSensitivity: number;
+  gyroInvertY: boolean;
+}
+
+export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
+  buttonScale: 1.0,
+  lookSensitivity: 1.0,
+  gyroEnabled: false,
+  gyroSensitivity: 1.0,
+  gyroInvertY: false,
+};
 

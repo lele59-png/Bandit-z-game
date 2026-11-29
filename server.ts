@@ -523,9 +523,9 @@ async function startServer() {
 
       if (type === 'player_update') {
         player.sector = clampFinite(Math.floor(Number(msg.sector ?? player.sector)), 1, 5, player.sector);
-        player.x = clampFinite(msg.x, -40, 40, player.x);
+        player.x = clampFinite(msg.x, -45, 45, player.x);
         player.y = clampFinite(msg.y, -5, 30, player.y);
-        player.z = clampFinite(msg.z, -260, 40, player.z);
+        player.z = clampFinite(msg.z, -320, 60, player.z);
         player.yaw = clampFinite(msg.yaw, -Math.PI * 4, Math.PI * 4, player.yaw);
         player.vx = clampFinite(msg.vx, -30, 30, 0);
         player.vy = clampFinite(msg.vy, -40, 40, 0);

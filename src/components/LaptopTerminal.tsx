@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BookOpen,
   CheckCircle2,
   ChevronRight,
@@ -211,7 +212,15 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
       <div className="flex flex-col w-full max-w-6xl h-[92%] max-h-[780px] rounded-xl border-2 border-slate-700 bg-[#0b1018] shadow-2xl overflow-hidden">
         {/* Laptop Top Bezel */}
         <div className="flex items-center justify-between px-4 py-2.5 bg-[#121923] border-b border-slate-700/80">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono font-bold border border-slate-600 transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Kembali</span>
+            </button>
             <img
               src={banditZIcon}
               alt="Bandit Z Hacking"

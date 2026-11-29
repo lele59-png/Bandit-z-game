@@ -6,9 +6,13 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Gamepad2,
   Laptop,
+  Maximize2,
+  Minimize2,
   Pause,
+  Settings,
   Shield,
   Terminal,
   Volume2,
@@ -19,17 +23,24 @@ import {
 } from 'lucide-react';
 import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { SECTORS, getLevelData } from '../game/banditLevels';
-import { HudSnapshot, RoomSnapshot } from '../game/types';
+import { ControlSettings, HudSnapshot, RoomSnapshot } from '../game/types';
+import { TopCenterMinimap } from './TopCenterMinimap';
 
 type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD';
 
 interface GameHUDProps {
   hud: HudSnapshot;
   multiplayerRoom: RoomSnapshot | null;
+  controlSettings: ControlSettings;
+  isFullscreen: boolean;
   onOpenTerminal: (level: number) => void;
   onOpenMultiplayer: () => void;
+  onOpenSettings: () => void;
+  onRecenterGyro: () => void;
   onToggleMute: () => void;
+  onToggleFullscreen: () => void;
   onPause: () => void;
+  onBackToMenu: () => void;
   onSelectSector: (sectorId: number) => void;
   onMoveKey: (code: MoveKey, pressed: boolean) => void;
   onJump: () => void;
@@ -41,10 +52,16 @@ interface GameHUDProps {
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   multiplayerRoom,
+  controlSettings,
+  isFullscreen,
   onOpenTerminal,
   onOpenMultiplayer,
+  onOpenSettings,
+  onRecenterGyro,
   onToggleMute,
+  onToggleFullscreen,
   onPause,
+  onBackToMenu,
   onSelectSector,
   onMoveKey,
   onJump,
@@ -54,6 +71,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [showControls, setShowControls] = useState(true);
+  const btnScale = controlSettings.buttonScale;
+  const scaledClusterW = Math.round(166 * btnScale);
   const currentLvlData = getLevelData(hud.activeLevel);
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / hud.maxHp) * 100)));
   const empPct = Math.max(
@@ -81,10 +100,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
-      {/* Top Perimeter Clusters */}
-      <div className="flex items-start justify-between gap-3">
+      {/* Top Perimeter Clusters: Left Status + Top-Center Minimap + Right Actions */}
+      <div className="flex items-start justify-between gap-2">
         {/* Top-Left: Operative Status + Progress */}
-        <div className="pointer-events-auto rounded-xl border border-slate-700/80 bg-[#080d14]/90 px-3.5 py-2.5 shadow-lg space-y-2 min-w-[215px]">
+        <div className="pointer-events-auto rounded-xl border border-slate-700/80 bg-[#080d14]/90 px-3 py-2 shadow-lg space-y-1.5 w-[178px] sm:w-[215px] shrink-0">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <img
@@ -147,8 +166,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Compact Controls */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        {/* Top-Center: Tactical Minimap */}
+        <div className="flex justify-center shrink-0">
+          <TopCenterMinimap minimap={hud.minimap} activeLevel={hud.activeLevel} />
+        </div>
+
+        {/* Top-Right: Compact Controls + Kembali */}
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+          <button
+            onClick={onBackToMenu}
+            aria-label="Kembali ke Menu Utama"
+            title="Kembali ke Menu Utama"
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-700/70 bg-rose-950/85 hover:bg-rose-900 px-2.5 py-2 text-xs font-mono font-bold text-rose-200 shadow-lg cursor-pointer transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span className="hidden md:inline">KEMBALI</span>
+          </button>
           <button
             onClick={onOpenMultiplayer}
             title="Multiplayer WiFi / Hotspot / Nama Room"
@@ -176,6 +209,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <span className="hidden sm:inline">LAPTOP [TAB]</span>
           </button>
 
+          {controlSettings.gyroEnabled && (
+            <button
+              onClick={onRecenterGyro}
+              aria-label="Kalibrasi Arah Gyro"
+              title="Kalibrasi Arah Kamera Gyro"
+              className="rounded-lg border border-amber-500/70 bg-amber-950/85 hover:bg-amber-900 p-2 text-amber-200 shadow-lg cursor-pointer transition-colors"
+            >
+              <Crosshair className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            onClick={onOpenSettings}
+            aria-label="Pengaturan Kontrol"
+            title="Pengaturan Besar Tombol, Sensitivitas & Gyro"
+            className="rounded-lg border border-slate-700 bg-[#080d14]/90 hover:bg-slate-800 p-2 text-slate-200 shadow-lg cursor-pointer transition-colors"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
           <button
             onClick={() => setShowControls((v) => !v)}
             aria-label="Tampilkan atau sembunyikan tombol gerak"
@@ -198,6 +251,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </button>
 
           <button
+            onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? 'Keluar Fullscreen' : 'Masuk Fullscreen'}
+            title={isFullscreen ? 'Keluar Fullscreen' : 'Mode Fullscreen'}
+            className={`rounded-lg border p-2 shadow-lg cursor-pointer transition-colors ${
+              isFullscreen
+                ? 'border-emerald-500/70 bg-emerald-950/85 text-emerald-300'
+                : 'border-slate-700 bg-[#080d14]/90 hover:bg-slate-800 text-slate-200'
+            }`}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
+          </button>
+
+          <button
             onClick={onPause}
             aria-label="Jeda"
             className="rounded-lg border border-slate-700 bg-[#080d14]/90 hover:bg-slate-800 p-2 text-slate-200 shadow-lg cursor-pointer transition-colors"
@@ -210,9 +280,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Bottom Perimeter: D-Pad (Left) + Mission Dock (Center) + Action Buttons (Right) */}
       <div className="flex items-end justify-between gap-2">
         {/* Bottom-Left: Directional Movement D-Pad */}
-        <div className="w-[156px] shrink-0 flex items-end justify-start">
+        <div
+          style={{ width: showControls ? scaledClusterW : 0 }}
+          className="shrink-0 flex items-end justify-start"
+        >
           {showControls && (
-            <div className="pointer-events-auto grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border border-slate-800/80 bg-[#060a10]/70">
+            <div
+              style={{
+                transform: `scale(${btnScale})`,
+                transformOrigin: 'bottom left',
+              }}
+              className="pointer-events-auto grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border border-slate-800/80 bg-[#060a10]/70"
+            >
               <div />
               <button
                 type="button"
@@ -324,9 +403,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Bottom-Right: Action Buttons (Jump, Dash, EMP, Hack) */}
-        <div className="w-[156px] shrink-0 flex items-end justify-end">
+        <div
+          style={{ width: showControls ? scaledClusterW : 0 }}
+          className="shrink-0 flex items-end justify-end"
+        >
           {showControls && (
-            <div className="pointer-events-auto grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl border border-slate-800/80 bg-[#060a10]/70">
+            <div
+              style={{
+                transform: `scale(${btnScale})`,
+                transformOrigin: 'bottom right',
+              }}
+              className="pointer-events-auto grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl border border-slate-800/80 bg-[#060a10]/70"
+            >
               <button
                 type="button"
                 onPointerDown={(e) => {

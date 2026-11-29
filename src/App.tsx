@@ -8,13 +8,21 @@ import { GameHUD } from './components/GameHUD';
 import { GameOverModal, PauseModal, VictoryModal } from './components/GameModals';
 import { LaptopTerminal } from './components/LaptopTerminal';
 import { MultiplayerModal } from './components/MultiplayerModal';
+import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { GameEngine } from './game/GameEngine';
 import { ConnectionStatus, multiplayer } from './game/multiplayer';
-import { HudSnapshot, RoomSnapshot, SaveProgress } from './game/types';
+import {
+  ControlSettings,
+  DEFAULT_CONTROL_SETTINGS,
+  HudSnapshot,
+  RoomSnapshot,
+  SaveProgress,
+} from './game/types';
 
 const SAVE_KEY = 'bandit_breach_3d_save_v1';
 const CALLSIGN_KEY = 'bandit_player_name_v1';
+const SETTINGS_KEY = 'bandit_control_settings_v1';
 
 function loadSavedProgress(): SaveProgress {
   try {
@@ -49,6 +57,34 @@ function loadSavedCallsign(): string {
   return `Operative-${Math.floor(10 + Math.random() * 89)}`;
 }
 
+function loadSavedControlSettings(): ControlSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ControlSettings>;
+      return {
+        buttonScale:
+          typeof parsed.buttonScale === 'number'
+            ? Math.max(0.7, Math.min(1.5, parsed.buttonScale))
+            : DEFAULT_CONTROL_SETTINGS.buttonScale,
+        lookSensitivity:
+          typeof parsed.lookSensitivity === 'number'
+            ? Math.max(0.4, Math.min(2.5, parsed.lookSensitivity))
+            : DEFAULT_CONTROL_SETTINGS.lookSensitivity,
+        gyroEnabled: Boolean(parsed.gyroEnabled),
+        gyroSensitivity:
+          typeof parsed.gyroSensitivity === 'number'
+            ? Math.max(0.3, Math.min(2.5, parsed.gyroSensitivity))
+            : DEFAULT_CONTROL_SETTINGS.gyroSensitivity,
+        gyroInvertY: Boolean(parsed.gyroInvertY),
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return { ...DEFAULT_CONTROL_SETTINGS };
+}
+
 function getInitialRoomParam(): string {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -71,6 +107,48 @@ function tryLockLandscapeOrientation() {
   }
 }
 
+function getFullscreenElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+  };
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+function requestAppFullscreen() {
+  if (typeof document === 'undefined') return;
+  if (getFullscreenElement()) return;
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  try {
+    if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    } else if (typeof el.webkitRequestFullscreen === 'function') {
+      Promise.resolve(el.webkitRequestFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Fullscreen may be blocked by browser policy
+  }
+}
+
+function exitAppFullscreen() {
+  if (typeof document === 'undefined') return;
+  if (!getFullscreenElement()) return;
+  const doc = document as Document & {
+    webkitExitFullscreen?: () => Promise<void> | void;
+  };
+  try {
+    if (typeof doc.exitFullscreen === 'function') {
+      doc.exitFullscreen().catch(() => {});
+    } else if (typeof doc.webkitExitFullscreen === 'function') {
+      Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
@@ -80,6 +158,9 @@ export default function App() {
 
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  );
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    Boolean(getFullscreenElement())
   );
 
   const [hud, setHud] = useState<HudSnapshot>({
@@ -113,6 +194,10 @@ export default function App() {
   const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('disconnected');
   const [mpError, setMpError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [controlSettings, setControlSettings] = useState<ControlSettings>(
+    loadSavedControlSettings
+  );
 
   useEffect(() => {
     try {
@@ -122,17 +207,35 @@ export default function App() {
     }
   }, [playerName]);
 
-  // Enforce permanent landscape container geometry when device/window is portrait
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(controlSettings));
+    } catch {
+      // Ignore
+    }
+    engineRef.current?.updateControlSettings(controlSettings);
+  }, [controlSettings]);
+
+  // Enforce permanent landscape container geometry and sync fullscreen state
   useEffect(() => {
     const checkOrientation = () => {
       setIsPortrait(window.innerHeight > window.innerWidth);
     };
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(getFullscreenElement()));
+      checkOrientation();
+      window.dispatchEvent(new Event('resize'));
+    };
     checkOrientation();
     window.addEventListener('resize', checkOrientation);
     window.addEventListener('orientationchange', checkOrientation);
+    document.addEventListener('fullscreenchange', handleFsChange);
+    document.addEventListener('webkitfullscreenchange', handleFsChange);
     return () => {
       window.removeEventListener('resize', checkOrientation);
       window.removeEventListener('orientationchange', checkOrientation);
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      document.removeEventListener('webkitfullscreenchange', handleFsChange);
     };
   }, []);
 
@@ -173,6 +276,7 @@ export default function App() {
         multiplayer.sendSectorChanged(sector, lvl);
       },
     });
+    engine.updateControlSettings(controlSettings);
     engineRef.current = engine;
 
     return () => {
@@ -235,11 +339,13 @@ export default function App() {
   }, [room]);
 
   const handleStart = useCallback(() => {
+    requestAppFullscreen();
     tryLockLandscapeOrientation();
     engineRef.current?.startNewGame();
   }, []);
 
   const handleSelectSector = useCallback((sectorId: number) => {
+    requestAppFullscreen();
     tryLockLandscapeOrientation();
     engineRef.current?.jumpToSector(sectorId);
   }, []);
@@ -267,7 +373,18 @@ export default function App() {
   }, []);
 
   const handleResume = useCallback(() => {
+    requestAppFullscreen();
+    tryLockLandscapeOrientation();
     engineRef.current?.resumeGame();
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (getFullscreenElement()) {
+      exitAppFullscreen();
+    } else {
+      requestAppFullscreen();
+      tryLockLandscapeOrientation();
+    }
   }, []);
 
   const handleRetry = useCallback(() => {
@@ -323,6 +440,18 @@ export default function App() {
     setMultiplayerOpen(false);
   }, []);
 
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    setSettingsOpen(false);
+  }, []);
+
+  const handleRecenterGyro = useCallback(() => {
+    engineRef.current?.recenterGyroCamera();
+  }, []);
+
   const landscapeStyle: React.CSSProperties = isPortrait
     ? {
         position: 'fixed',
@@ -335,12 +464,12 @@ export default function App() {
       }
     : {
         position: 'relative',
-        width: '100vw',
-        height: '100vh',
+        width: '100%',
+        height: '100%',
       };
 
   return (
-    <div className="w-screen h-screen overflow-hidden bg-[#05080d]">
+    <div className="fixed inset-0 w-screen h-dvh overflow-hidden bg-[#05080d]">
       <div style={landscapeStyle} className="overflow-hidden bg-[#05080d]">
         {/* Isolated Three.js WebGL Mount Container */}
         <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
@@ -351,11 +480,14 @@ export default function App() {
             highestUnlockedLevel={hud.highestUnlockedLevel}
             clearedCount={hud.clearedLevels.length}
             multiplayerRoom={room}
+            isFullscreen={isFullscreen}
             onStart={handleStart}
             onSelectSector={handleSelectSector}
             onUnlockAllSectors={handleUnlockAll}
             onResetProgress={handleResetProgress}
             onOpenMultiplayer={handleOpenMultiplayer}
+            onOpenSettings={handleOpenSettings}
+            onToggleFullscreen={handleToggleFullscreen}
           />
         )}
 
@@ -364,10 +496,16 @@ export default function App() {
           <GameHUD
             hud={hud}
             multiplayerRoom={room}
+            controlSettings={controlSettings}
+            isFullscreen={isFullscreen}
             onOpenTerminal={handleOpenTerminal}
             onOpenMultiplayer={handleOpenMultiplayer}
+            onOpenSettings={handleOpenSettings}
+            onRecenterGyro={handleRecenterGyro}
             onToggleMute={handleToggleMute}
+            onToggleFullscreen={handleToggleFullscreen}
             onPause={handlePause}
+            onBackToMenu={handleReturnTitle}
             onSelectSector={handleSelectSector}
             onMoveKey={handleMoveKey}
             onJump={handleJump}
@@ -393,6 +531,7 @@ export default function App() {
             score={hud.score}
             clearedCount={hud.clearedLevels.length}
             onResume={handleResume}
+            onOpenSettings={handleOpenSettings}
             onRetry={handleRetry}
             onTitle={handleReturnTitle}
           />
@@ -434,6 +573,15 @@ export default function App() {
             currentSector: hud.currentSector,
           }}
           initialRoomQuery={initialRoomParam.current}
+        />
+
+        {/* Control Size, Sensitivity & Gyro Settings Modal */}
+        <SettingsModal
+          isOpen={settingsOpen}
+          onClose={handleCloseSettings}
+          settings={controlSettings}
+          onChange={setControlSettings}
+          onRecenterGyro={handleRecenterGyro}
         />
       </div>
     </div>

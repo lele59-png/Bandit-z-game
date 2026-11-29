@@ -4,7 +4,13 @@ import { audio } from './audio';
 import { BANDIT_LEVELS, SECTORS, getSectorForLevel } from './banditLevels';
 import { OperativeRig, createOperativeModel } from './models';
 import { ProceduralTexturePack, createProceduralTextures } from './textures';
-import { GamePhase, HudSnapshot, RemotePlayerState } from './types';
+import {
+  ControlSettings,
+  DEFAULT_CONTROL_SETTINGS,
+  GamePhase,
+  HudSnapshot,
+  RemotePlayerState,
+} from './types';
 import { BuiltSectorWorld, buildSectorWorld } from './worldBuilder';
 
 const _moveVec = new THREE.Vector3();
@@ -121,6 +127,11 @@ export class GameEngine {
   private dashJustPressed = false;
   private empJustPressed = false;
   private interactJustPressed = false;
+  private controlSettings: ControlSettings = { ...DEFAULT_CONTROL_SETTINGS };
+  private lastGyroAlpha: number | null = null;
+  private lastGyroBeta: number | null = null;
+  private lastGyroGamma: number | null = null;
+  private gyroBound = false;
 
   private onHudUpdate: (snapshot: HudSnapshot) => void;
   private onOpenTerminal: (level: number) => void;
@@ -193,7 +204,7 @@ export class GameEngine {
       55,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
-      260
+      340
     );
 
     // 5. Balanced 3-Point Studio Lighting Rig
@@ -285,7 +296,7 @@ export class GameEngine {
     }
 
     this.scene.background = new THREE.Color(sector.fogColor);
-    this.scene.fog = new THREE.FogExp2(sector.fogColor, 0.017);
+    this.scene.fog = new THREE.FogExp2(sector.fogColor, 0.012);
 
     this.textures = createProceduralTextures(this.renderer, sector.ambientHex);
     this.world = buildSectorWorld(
@@ -887,6 +898,92 @@ export class GameEngine {
     this.isDragging = false;
   };
 
+  public updateControlSettings(next: ControlSettings) {
+    this.controlSettings = { ...next };
+    if (next.gyroEnabled && !this.gyroBound) {
+      this.lastGyroAlpha = null;
+      this.lastGyroBeta = null;
+      this.lastGyroGamma = null;
+      window.addEventListener('deviceorientation', this.handleDeviceOrientation);
+      this.gyroBound = true;
+    } else if (!next.gyroEnabled && this.gyroBound) {
+      window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
+      this.gyroBound = false;
+      this.lastGyroAlpha = null;
+      this.lastGyroBeta = null;
+      this.lastGyroGamma = null;
+    }
+  }
+
+  public recenterGyroCamera() {
+    this.camYaw = 0;
+    this.camPitch = 0.42;
+    this.lastGyroAlpha = null;
+    this.lastGyroBeta = null;
+    this.lastGyroGamma = null;
+    this.setStatus('Arah kamera & sensor gyro dikalibrasi ulang.');
+  }
+
+  private handleDeviceOrientation = (e: DeviceOrientationEvent) => {
+    if (
+      this.disposed ||
+      !this.controlSettings.gyroEnabled ||
+      this.phase !== 'playing'
+    ) {
+      this.lastGyroAlpha = null;
+      this.lastGyroBeta = null;
+      this.lastGyroGamma = null;
+      return;
+    }
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+
+    if (
+      this.lastGyroAlpha === null ||
+      this.lastGyroBeta === null ||
+      this.lastGyroGamma === null
+    ) {
+      this.lastGyroAlpha = e.alpha;
+      this.lastGyroBeta = e.beta;
+      this.lastGyroGamma = e.gamma;
+      return;
+    }
+
+    const dAlpha = ((e.alpha - this.lastGyroAlpha + 540) % 360) - 180;
+    const dBeta = e.beta - this.lastGyroBeta;
+    const dGamma = e.gamma - this.lastGyroGamma;
+
+    this.lastGyroAlpha = e.alpha;
+    this.lastGyroBeta = e.beta;
+    this.lastGyroGamma = e.gamma;
+
+    // Ignore sudden gimbal-lock flips
+    if (Math.abs(dAlpha) > 25 || Math.abs(dBeta) > 25 || Math.abs(dGamma) > 25) {
+      return;
+    }
+
+    const screenAngle =
+      window.screen?.orientation?.angle ??
+      (window.innerWidth > window.innerHeight ? 90 : 0);
+
+    const yawRaw = Math.abs(dAlpha) > 0.04 ? dAlpha : 0;
+    let pitchRaw = 0;
+    if (screenAngle === 270 || screenAngle === -90) {
+      pitchRaw = Math.abs(dGamma) > 0.04 ? dGamma : 0;
+    } else {
+      // Landscape 90° or CSS-rotated portrait 0° held sideways
+      pitchRaw = Math.abs(dGamma) > 0.04 ? -dGamma : 0;
+    }
+
+    const sens = this.controlSettings.gyroSensitivity;
+    const invertSign = this.controlSettings.gyroInvertY ? -1 : 1;
+    this.camYaw += yawRaw * 0.018 * sens;
+    this.camPitch = THREE.MathUtils.clamp(
+      this.camPitch + pitchRaw * 0.014 * sens * invertSign,
+      0.16,
+      1.05
+    );
+  };
+
   private handlePointerDown = (e: PointerEvent) => {
     audio.unlock();
     if (e.button === 0 && this.phase === 'playing') {
@@ -905,8 +1002,13 @@ export class GameEngine {
     const isRotatedLandscape = window.innerHeight > window.innerWidth;
     const dx = isRotatedLandscape ? rawDy : rawDx;
     const dy = isRotatedLandscape ? -rawDx : rawDy;
-    this.camYaw -= dx * 0.0055;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, 0.16, 1.05);
+    const sens = this.controlSettings.lookSensitivity;
+    this.camYaw -= dx * 0.0055 * sens;
+    this.camPitch = THREE.MathUtils.clamp(
+      this.camPitch + dy * 0.0045 * sens,
+      0.16,
+      1.05
+    );
   };
 
   private handlePointerUp = () => {
@@ -1260,8 +1362,10 @@ export class GameEngine {
     for (const gate of this.world.gates) {
       const targetOpen = this.clearedLevels.has(gate.levelRequired) ? 1 : 0;
       gate.openProgress = THREE.MathUtils.damp(gate.openProgress, targetOpen, 7, dt);
-      gate.rig.leftDoor.position.x = -1.55 - gate.openProgress * 2.8;
-      gate.rig.rightDoor.position.x = 1.55 + gate.openProgress * 2.8;
+      const closedDoorOffset = gate.halfWidth / 2;
+      const slideDist = gate.halfWidth + 0.35;
+      gate.rig.leftDoor.position.x = -closedDoorOffset - gate.openProgress * slideDist;
+      gate.rig.rightDoor.position.x = closedDoorOffset + gate.openProgress * slideDist;
 
       if (targetOpen === 0 && Math.abs(this.playerPos.x) < gate.halfWidth + 0.4) {
         if (Math.abs(this.playerPos.z - gate.zPos) < 0.7) {
@@ -1589,6 +1693,53 @@ export class GameEngine {
       nearbyGateBlocked,
       statusMessage: this.statusMessage,
       muted: audio.isMuted(),
+      minimap: this.world
+        ? {
+            arenaHalfW: this.world.maxHalfWidth + 0.7,
+            minZ: this.world.minZ,
+            maxZ: this.world.maxZ,
+            playerX: this.playerPos.x,
+            playerZ: this.playerPos.z,
+            playerYaw: this.playerYaw,
+            camYaw: this.camYaw,
+            terminals: this.world.terminals.map((t) => ({
+              x: t.position.x,
+              z: t.position.z,
+              level: t.level,
+              cleared: t.cleared,
+            })),
+            gates: this.world.gates.map((g) => ({
+              z: g.zPos,
+              halfWidth: g.halfWidth,
+              open: this.clearedLevels.has(g.levelRequired),
+            })),
+            drones: this.world.drones.map((d) => ({
+              x: d.rig.root.position.x,
+              z: d.rig.root.position.z,
+              stunned: d.stunTimer > 0,
+            })),
+            lasers: this.world.lasers.map((l) => ({
+              z: l.zPos,
+              halfSpanX: l.halfSpanX,
+              disabled: l.disabledTimer > 0,
+            })),
+            pickups: this.world.pickups
+              .filter((pk) => !pk.collected)
+              .map((pk) => ({
+                x: pk.position.x,
+                z: pk.position.z,
+                kind: pk.kind,
+              })),
+            teammates: Array.from(this.remoteActors.values())
+              .filter((a) => a.sector === this.currentSector)
+              .map((a) => ({
+                x: a.currentPos.x,
+                z: a.currentPos.z,
+                name: a.name,
+                colorHex: a.colorHex,
+              })),
+          }
+        : undefined,
     });
   }
 
@@ -1605,6 +1756,10 @@ export class GameEngine {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    if (this.gyroBound) {
+      window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
+      this.gyroBound = false;
+    }
     dom.removeEventListener('wheel', this.handleWheel);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
