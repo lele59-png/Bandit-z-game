@@ -154,12 +154,29 @@ export interface NetworkInfo {
   urls: string[];
 }
 
+export type HudButtonId =
+  | 'KeyW'
+  | 'KeyA'
+  | 'KeyS'
+  | 'KeyD'
+  | 'emp'
+  | 'hack'
+  | 'dash'
+  | 'jump';
+
+export interface HudButtonLayout {
+  xPct: number;
+  yPct: number;
+  scale?: number;
+}
+
 export interface ControlSettings {
   buttonScale: number;
   lookSensitivity: number;
   gyroEnabled: boolean;
   gyroSensitivity: number;
   gyroInvertY: boolean;
+  buttonLayout?: Partial<Record<HudButtonId, HudButtonLayout>>;
 }
 
 export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
@@ -168,5 +185,7 @@ export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
   gyroEnabled: false,
   gyroSensitivity: 1.0,
   gyroInvertY: false,
+  buttonLayout: {},
 };
+
 

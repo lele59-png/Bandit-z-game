@@ -1,4 +1,3 @@
-import React, { useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -11,6 +10,7 @@ import {
   Laptop,
   Maximize2,
   Minimize2,
+  Move,
   Pause,
   Settings,
   Shield,
@@ -21,8 +21,10 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { SECTORS, getLevelData } from '../game/banditLevels';
+import { resolveHudButtonLayout } from '../game/hudLayout';
 import { ControlSettings, HudSnapshot, RoomSnapshot } from '../game/types';
 import { TopCenterMinimap } from './TopCenterMinimap';
 
@@ -36,6 +38,7 @@ interface GameHUDProps {
   onOpenTerminal: (level: number) => void;
   onOpenMultiplayer: () => void;
   onOpenSettings: () => void;
+  onOpenLayoutEditor: () => void;
   onRecenterGyro: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
@@ -57,6 +60,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenTerminal,
   onOpenMultiplayer,
   onOpenSettings,
+  onOpenLayoutEditor,
   onRecenterGyro,
   onToggleMute,
   onToggleFullscreen,
@@ -71,8 +75,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [showControls, setShowControls] = useState(true);
-  const btnScale = controlSettings.buttonScale;
-  const scaledClusterW = Math.round(166 * btnScale);
+  const hudRootRef = useRef<HTMLDivElement>(null);
+  const [hudSize, setHudSize] = useState({ w: 800, h: 420 });
+
+  useEffect(() => {
+    const updateSize = () => {
+      const el = hudRootRef.current;
+      if (!el) return;
+      setHudSize({
+        w: el.clientWidth || 800,
+        h: el.clientHeight || 420,
+      });
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
   const currentLvlData = getLevelData(hud.activeLevel);
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / hud.maxHp) * 100)));
   const empPct = Math.max(
@@ -95,11 +114,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     onLostPointerCapture: () => onMoveKey(code, false),
   });
 
-  const dpadBtnClass =
-    'w-12 h-12 sm:w-13 sm:h-13 rounded-xl border border-slate-600/80 bg-[#080d14]/88 hover:bg-slate-800/95 active:bg-emerald-600 active:text-slate-950 active:border-emerald-400 text-slate-100 flex items-center justify-center shadow-lg touch-none select-none cursor-pointer transition-colors';
+  const dpadBaseClass =
+    'pointer-events-auto absolute rounded-2xl border border-slate-600/80 bg-[#080d14]/88 hover:bg-slate-800/95 active:bg-emerald-600 active:text-slate-950 active:border-emerald-400 text-slate-100 flex items-center justify-center shadow-lg touch-none select-none cursor-pointer transition-colors';
+
+  const layoutW = resolveHudButtonLayout('KeyW', controlSettings, hudSize.w, hudSize.h);
+  const layoutA = resolveHudButtonLayout('KeyA', controlSettings, hudSize.w, hudSize.h);
+  const layoutS = resolveHudButtonLayout('KeyS', controlSettings, hudSize.w, hudSize.h);
+  const layoutD = resolveHudButtonLayout('KeyD', controlSettings, hudSize.w, hudSize.h);
+  const layoutEmp = resolveHudButtonLayout('emp', controlSettings, hudSize.w, hudSize.h);
+  const layoutHack = resolveHudButtonLayout('hack', controlSettings, hudSize.w, hudSize.h);
+  const layoutDash = resolveHudButtonLayout('dash', controlSettings, hudSize.w, hudSize.h);
+  const layoutJump = resolveHudButtonLayout('jump', controlSettings, hudSize.w, hudSize.h);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
+    <div
+      ref={hudRootRef}
+      className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-4 overflow-hidden"
+    >
       {/* Top Perimeter Clusters: Left Status + Top-Center Minimap + Right Actions */}
       <div className="flex items-start justify-between gap-2">
         {/* Top-Left: Operative Status + Progress */}
@@ -221,6 +252,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
 
           <button
+            onClick={onOpenLayoutEditor}
+            aria-label="Atur Kedudukan Tombol"
+            title="Atur Kedudukan & Besar Setiap Tombol"
+            className="rounded-lg border border-slate-700 bg-[#080d14]/90 hover:bg-slate-800 p-2 text-emerald-300 shadow-lg cursor-pointer transition-colors"
+          >
+            <Move className="w-4 h-4" />
+          </button>
+
+          <button
             onClick={onOpenSettings}
             aria-label="Pengaturan Kontrol"
             title="Pengaturan Besar Tombol, Sensitivitas & Gyro"
@@ -277,61 +317,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Bottom Perimeter: D-Pad (Left) + Mission Dock (Center) + Action Buttons (Right) */}
-      <div className="flex items-end justify-between gap-2">
-        {/* Bottom-Left: Directional Movement D-Pad */}
-        <div
-          style={{ width: showControls ? scaledClusterW : 0 }}
-          className="shrink-0 flex items-end justify-start"
-        >
-          {showControls && (
-            <div
-              style={{
-                transform: `scale(${btnScale})`,
-                transformOrigin: 'bottom left',
-              }}
-              className="pointer-events-auto grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border border-slate-800/80 bg-[#060a10]/70"
-            >
-              <div />
-              <button
-                type="button"
-                aria-label="Maju (W)"
-                className={dpadBtnClass}
-                {...makeHoldHandlers('KeyW')}
-              >
-                <ArrowUp className="w-5 h-5" />
-              </button>
-              <div />
-              <button
-                type="button"
-                aria-label="Kiri (A)"
-                className={dpadBtnClass}
-                {...makeHoldHandlers('KeyA')}
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Mundur (S)"
-                className={dpadBtnClass}
-                {...makeHoldHandlers('KeyS')}
-              >
-                <ArrowDown className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Kanan (D)"
-                className={dpadBtnClass}
-                {...makeHoldHandlers('KeyD')}
-              >
-                <ArrowRight className="w-5 h-5" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Bottom-Center: Contextual Prompt + Collapsible Sector Dock */}
-        <div className="flex-1 flex flex-col items-center gap-1.5 min-w-0">
+      {/* Bottom-Center: Contextual Prompt + Collapsible Sector Dock */}
+      <div className="flex items-end justify-center pointer-events-none">
+        <div className="flex flex-col items-center gap-1.5 max-w-full">
           {(hud.nearbyNodeLevel !== null || hud.statusMessage) && (
             <div className="rounded-lg border border-emerald-500/60 bg-[#07120e]/95 px-3.5 py-1.5 text-xs font-mono text-emerald-200 shadow-lg text-center">
               {hud.nearbyNodeLevel !== null ? (
@@ -401,91 +389,161 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
         </div>
-
-        {/* Bottom-Right: Action Buttons (Jump, Dash, EMP, Hack) */}
-        <div
-          style={{ width: showControls ? scaledClusterW : 0 }}
-          className="shrink-0 flex items-end justify-end"
-        >
-          {showControls && (
-            <div
-              style={{
-                transform: `scale(${btnScale})`,
-                transformOrigin: 'bottom right',
-              }}
-              className="pointer-events-auto grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl border border-slate-800/80 bg-[#060a10]/70"
-            >
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onEmp();
-                }}
-                className={`h-12 px-2.5 rounded-xl border font-mono text-[11px] font-bold flex flex-col items-center justify-center shadow-lg touch-none select-none cursor-pointer transition-colors ${
-                  hud.empCharge >= 35
-                    ? 'border-cyan-500/70 bg-cyan-950/85 hover:bg-cyan-900 active:bg-cyan-400 active:text-slate-950 text-cyan-200'
-                    : 'border-slate-700 bg-slate-900/70 text-slate-500'
-                }`}
-                title="Pulsa EMP (F)"
-              >
-                <Zap className="w-4 h-4" />
-                <span>EMP</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onInteract();
-                }}
-                className={`h-12 px-2.5 rounded-xl border font-mono text-[11px] font-bold flex flex-col items-center justify-center shadow-lg touch-none select-none cursor-pointer transition-colors ${
-                  hud.nearbyNodeLevel !== null
-                    ? 'border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-slate-950'
-                    : 'border-emerald-700/70 bg-[#071812]/90 hover:bg-emerald-900/70 text-emerald-300'
-                }`}
-                title="Buka Terminal Laptop (E)"
-              >
-                <Terminal className="w-4 h-4" />
-                <span>HACK</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onDash();
-                }}
-                className={`h-12 px-2.5 rounded-xl border font-mono text-[11px] font-bold flex flex-col items-center justify-center shadow-lg touch-none select-none cursor-pointer transition-colors ${
-                  hud.dashCooldown <= 0
-                    ? 'border-amber-500/70 bg-amber-950/80 hover:bg-amber-900/80 active:bg-amber-400 active:text-slate-950 text-amber-200'
-                    : 'border-slate-700 bg-slate-900/70 text-slate-500'
-                }`}
-                title="Tactical Dash (Shift)"
-              >
-                <Wind className="w-4 h-4" />
-                <span>DASH</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onJump();
-                }}
-                className="h-12 px-2.5 rounded-xl border border-slate-500/80 bg-[#0d1520]/90 hover:bg-slate-800 active:bg-emerald-500 active:text-slate-950 text-slate-100 font-mono text-[11px] font-bold flex flex-col items-center justify-center shadow-lg touch-none select-none cursor-pointer transition-colors"
-                title="Lompat (Spasi)"
-              >
-                <ArrowUp className="w-4 h-4" />
-                <span>LOMPAT</span>
-              </button>
-            </div>
-          )}
-        </div>
       </div>
+
+      {/* Independently Positioned Movement & Action Buttons */}
+      {showControls && (
+        <>
+          {(
+            [
+              { code: 'KeyW' as const, label: 'Maju (W)', layout: layoutW, Icon: ArrowUp },
+              { code: 'KeyA' as const, label: 'Kiri (A)', layout: layoutA, Icon: ArrowLeft },
+              { code: 'KeyS' as const, label: 'Mundur (S)', layout: layoutS, Icon: ArrowDown },
+              { code: 'KeyD' as const, label: 'Kanan (D)', layout: layoutD, Icon: ArrowRight },
+            ] as const
+          ).map(({ code, label, layout, Icon }) => {
+            const iconPx = Math.max(18, Math.round(layout.sizePx * 0.4));
+            return (
+              <button
+                key={code}
+                type="button"
+                aria-label={label}
+                style={{
+                  left: `${layout.xPct}%`,
+                  top: `${layout.yPct}%`,
+                  width: layout.sizePx,
+                  height: layout.sizePx,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className={dpadBaseClass}
+                {...makeHoldHandlers(code)}
+              >
+                <Icon style={{ width: iconPx, height: iconPx }} />
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onEmp();
+            }}
+            style={{
+              left: `${layoutEmp.xPct}%`,
+              top: `${layoutEmp.yPct}%`,
+              width: layoutEmp.sizePx,
+              height: layoutEmp.sizePx,
+              transform: 'translate(-50%, -50%)',
+              fontSize: Math.max(9, Math.round(layoutEmp.sizePx * 0.2)),
+            }}
+            className={`pointer-events-auto absolute rounded-2xl border font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors ${
+              hud.empCharge >= 35
+                ? 'border-cyan-500/70 bg-cyan-950/85 hover:bg-cyan-900 active:bg-cyan-400 active:text-slate-950 text-cyan-200'
+                : 'border-slate-700 bg-slate-900/70 text-slate-500'
+            }`}
+            title="Pulsa EMP (F)"
+          >
+            <Zap
+              style={{
+                width: Math.max(14, Math.round(layoutEmp.sizePx * 0.34)),
+                height: Math.max(14, Math.round(layoutEmp.sizePx * 0.34)),
+              }}
+            />
+            <span className="leading-none">EMP</span>
+          </button>
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onInteract();
+            }}
+            style={{
+              left: `${layoutHack.xPct}%`,
+              top: `${layoutHack.yPct}%`,
+              width: layoutHack.sizePx,
+              height: layoutHack.sizePx,
+              transform: 'translate(-50%, -50%)',
+              fontSize: Math.max(9, Math.round(layoutHack.sizePx * 0.2)),
+            }}
+            className={`pointer-events-auto absolute rounded-2xl border font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors ${
+              hud.nearbyNodeLevel !== null
+                ? 'border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-slate-950'
+                : 'border-emerald-700/70 bg-[#071812]/90 hover:bg-emerald-900/70 text-emerald-300'
+            }`}
+            title="Buka Terminal Laptop (E)"
+          >
+            <Terminal
+              style={{
+                width: Math.max(14, Math.round(layoutHack.sizePx * 0.34)),
+                height: Math.max(14, Math.round(layoutHack.sizePx * 0.34)),
+              }}
+            />
+            <span className="leading-none">HACK</span>
+          </button>
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onDash();
+            }}
+            style={{
+              left: `${layoutDash.xPct}%`,
+              top: `${layoutDash.yPct}%`,
+              width: layoutDash.sizePx,
+              height: layoutDash.sizePx,
+              transform: 'translate(-50%, -50%)',
+              fontSize: Math.max(9, Math.round(layoutDash.sizePx * 0.2)),
+            }}
+            className={`pointer-events-auto absolute rounded-2xl border font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors ${
+              hud.dashCooldown <= 0
+                ? 'border-amber-500/70 bg-amber-950/80 hover:bg-amber-900/80 active:bg-amber-400 active:text-slate-950 text-amber-200'
+                : 'border-slate-700 bg-slate-900/70 text-slate-500'
+            }`}
+            title="Tactical Dash (Shift)"
+          >
+            <Wind
+              style={{
+                width: Math.max(14, Math.round(layoutDash.sizePx * 0.34)),
+                height: Math.max(14, Math.round(layoutDash.sizePx * 0.34)),
+              }}
+            />
+            <span className="leading-none">DASH</span>
+          </button>
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onJump();
+            }}
+            style={{
+              left: `${layoutJump.xPct}%`,
+              top: `${layoutJump.yPct}%`,
+              width: layoutJump.sizePx,
+              height: layoutJump.sizePx,
+              transform: 'translate(-50%, -50%)',
+              fontSize: Math.max(8, Math.round(layoutJump.sizePx * 0.18)),
+            }}
+            className="pointer-events-auto absolute rounded-2xl border border-slate-500/80 bg-[#0d1520]/90 hover:bg-slate-800 active:bg-emerald-500 active:text-slate-950 text-slate-100 font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors"
+            title="Lompat (Spasi)"
+          >
+            <ArrowUp
+              style={{
+                width: Math.max(14, Math.round(layoutJump.sizePx * 0.34)),
+                height: Math.max(14, Math.round(layoutJump.sizePx * 0.34)),
+              }}
+            />
+            <span className="leading-none">LOMPAT</span>
+          </button>
+        </>
+      )}
     </div>
   );
 };

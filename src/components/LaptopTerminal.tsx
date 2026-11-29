@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   HelpCircle,
@@ -49,9 +51,41 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
   const [showAnswerBook, setShowAnswerBook] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
   const [authError, setAuthError] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const handleCopyText = async (text: string, tag: string) => {
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedId(tag);
+      window.setTimeout(() => setCopiedId((prev) => (prev === tag ? null : prev)), 1500);
+    }
+  };
 
   // Re-initialize shell session whenever target level changes
   useEffect(() => {
@@ -336,40 +370,91 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
           {/* Left: Interactive Linux Bash Terminal */}
           <div
             className="flex-1 flex flex-col bg-[#050b08] min-h-0 border-r border-slate-800"
-            onClick={() => inputRef.current?.focus()}
+            onClick={() => {
+              const sel = window.getSelection()?.toString();
+              if (!sel) inputRef.current?.focus();
+            }}
           >
-            <div className="flex items-center justify-between px-3 py-1.5 bg-[#0a140f] border-b border-emerald-900/50 text-[11px] font-mono text-emerald-500/80">
-              <div className="flex items-center gap-2">
-                <TerminalIcon className="w-3.5 h-3.5" />
-                <span>bash — bandit{level}@bandit.labs.overthewire.org</span>
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[#0a140f] border-b border-emerald-900/50 text-[11px] font-mono text-emerald-500/80">
+              <div className="flex items-center gap-2 truncate">
+                <TerminalIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">bash — bandit{level}@bandit.labs.overthewire.org</span>
               </div>
-              <span>TAB: Autocomplete · ↑↓: History</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="hidden lg:inline">Blok teks untuk salin · TAB: Autocomplete</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCopyText(lines.map((l) => l.text).join('\n'), 'all-log');
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-emerald-700/70 bg-emerald-950/70 hover:bg-emerald-900 px-2 py-0.5 text-[10px] font-mono text-emerald-200 cursor-pointer"
+                  title="Salin semua isi terminal"
+                >
+                  {copiedId === 'all-log' ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Salin Log</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             <div
               ref={scrollRef}
-              className="flex-1 overflow-y-auto p-3.5 font-mono text-xs sm:text-sm leading-relaxed terminal-scroll space-y-1"
+              className="flex-1 overflow-y-auto p-3.5 font-mono text-xs sm:text-sm leading-relaxed terminal-scroll space-y-1 select-text cursor-text"
             >
-              {lines.map((line) => (
-                <div
-                  key={line.id}
-                  className={
-                    line.kind === 'input'
-                      ? 'text-slate-100 font-semibold whitespace-pre-wrap break-all'
-                      : line.kind === 'success'
-                      ? 'text-emerald-400 font-semibold whitespace-pre-wrap break-all'
-                      : line.kind === 'error'
-                      ? 'text-rose-400 whitespace-pre-wrap break-all'
-                      : line.kind === 'info'
-                      ? 'text-cyan-300 whitespace-pre-wrap break-all'
-                      : line.kind === 'system'
-                      ? 'text-amber-300 font-bold whitespace-pre-wrap break-all'
-                      : 'text-emerald-200/90 whitespace-pre-wrap break-all'
-                  }
-                >
-                  {line.text}
-                </div>
-              ))}
+              {lines.map((line) => {
+                const lineKey = `line-${line.id}`;
+                return (
+                  <div
+                    key={line.id}
+                    className="group flex items-start justify-between gap-2 rounded px-1 -mx-1 hover:bg-emerald-950/30"
+                  >
+                    <div
+                      className={
+                        line.kind === 'input'
+                          ? 'text-slate-100 font-semibold whitespace-pre-wrap break-all select-text'
+                          : line.kind === 'success'
+                          ? 'text-emerald-400 font-semibold whitespace-pre-wrap break-all select-text'
+                          : line.kind === 'error'
+                          ? 'text-rose-400 whitespace-pre-wrap break-all select-text'
+                          : line.kind === 'info'
+                          ? 'text-cyan-300 whitespace-pre-wrap break-all select-text'
+                          : line.kind === 'system'
+                          ? 'text-amber-300 font-bold whitespace-pre-wrap break-all select-text'
+                          : 'text-emerald-200/90 whitespace-pre-wrap break-all select-text'
+                      }
+                    >
+                      {line.text}
+                    </div>
+                    {line.text.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopyText(line.text, lineKey);
+                        }}
+                        title="Salin baris ini"
+                        aria-label="Salin baris ini"
+                        className="opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded border border-slate-700/80 bg-[#08120d] hover:bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 shrink-0 cursor-pointer select-none transition-opacity"
+                      >
+                        {copiedId === lineKey ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {/* Active Prompt Input */}
@@ -390,7 +475,7 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
           </div>
 
           {/* Right: Mission Briefing, Suggested Tools & Hints */}
-          <div className="w-[260px] sm:w-[310px] lg:w-[360px] shrink-0 flex flex-col bg-[#0d141f] min-h-0 overflow-y-auto terminal-scroll p-3 sm:p-4 space-y-3 sm:space-y-4">
+          <div className="w-[260px] sm:w-[310px] lg:w-[360px] shrink-0 flex flex-col bg-[#0d141f] min-h-0 overflow-y-auto terminal-scroll p-3 sm:p-4 space-y-3 sm:space-y-4 select-text">
             <div>
               <div className="text-[11px] font-mono uppercase tracking-wider text-cyan-400 mb-1">
                 Target Operasi

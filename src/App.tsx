@@ -6,15 +6,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
 import { GameOverModal, PauseModal, VictoryModal } from './components/GameModals';
+import { HudLayoutEditor } from './components/HudLayoutEditor';
 import { LaptopTerminal } from './components/LaptopTerminal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { GameEngine } from './game/GameEngine';
+import { clampPct, clampScale } from './game/hudLayout';
 import { ConnectionStatus, multiplayer } from './game/multiplayer';
 import {
   ControlSettings,
   DEFAULT_CONTROL_SETTINGS,
+  HudButtonId,
+  HudButtonLayout,
   HudSnapshot,
   RoomSnapshot,
   SaveProgress,
@@ -62,10 +66,22 @@ function loadSavedControlSettings(): ControlSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ControlSettings>;
+      const parsedLayout: Partial<Record<HudButtonId, HudButtonLayout>> = {};
+      if (parsed.buttonLayout && typeof parsed.buttonLayout === 'object') {
+        for (const [k, v] of Object.entries(parsed.buttonLayout)) {
+          if (v && typeof v.xPct === 'number' && typeof v.yPct === 'number') {
+            parsedLayout[k as HudButtonId] = {
+              xPct: clampPct(v.xPct),
+              yPct: clampPct(v.yPct),
+              scale: typeof v.scale === 'number' ? clampScale(v.scale) : undefined,
+            };
+          }
+        }
+      }
       return {
         buttonScale:
           typeof parsed.buttonScale === 'number'
-            ? Math.max(0.7, Math.min(1.5, parsed.buttonScale))
+            ? clampScale(parsed.buttonScale)
             : DEFAULT_CONTROL_SETTINGS.buttonScale,
         lookSensitivity:
           typeof parsed.lookSensitivity === 'number'
@@ -77,12 +93,13 @@ function loadSavedControlSettings(): ControlSettings {
             ? Math.max(0.3, Math.min(2.5, parsed.gyroSensitivity))
             : DEFAULT_CONTROL_SETTINGS.gyroSensitivity,
         gyroInvertY: Boolean(parsed.gyroInvertY),
+        buttonLayout: parsedLayout,
       };
     }
   } catch {
     // Ignore
   }
-  return { ...DEFAULT_CONTROL_SETTINGS };
+  return { ...DEFAULT_CONTROL_SETTINGS, buttonLayout: {} };
 }
 
 function getInitialRoomParam(): string {
@@ -195,6 +212,8 @@ export default function App() {
   const [connStatus, setConnStatus] = useState<ConnectionStatus>('disconnected');
   const [mpError, setMpError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
+  const [layoutFromSettings, setLayoutFromSettings] = useState(false);
   const [controlSettings, setControlSettings] = useState<ControlSettings>(
     loadSavedControlSettings
   );
@@ -448,6 +467,28 @@ export default function App() {
     setSettingsOpen(false);
   }, []);
 
+  const handleOpenLayoutEditorFromHud = useCallback(() => {
+    setLayoutFromSettings(false);
+    setLayoutEditorOpen(true);
+  }, []);
+
+  const handleOpenLayoutEditorFromSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setLayoutFromSettings(true);
+    setLayoutEditorOpen(true);
+  }, []);
+
+  const handleBackToSettingsFromLayout = useCallback(() => {
+    setLayoutEditorOpen(false);
+    setLayoutFromSettings(false);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleCloseLayoutEditor = useCallback(() => {
+    setLayoutEditorOpen(false);
+    setLayoutFromSettings(false);
+  }, []);
+
   const handleRecenterGyro = useCallback(() => {
     engineRef.current?.recenterGyroCamera();
   }, []);
@@ -501,6 +542,7 @@ export default function App() {
             onOpenTerminal={handleOpenTerminal}
             onOpenMultiplayer={handleOpenMultiplayer}
             onOpenSettings={handleOpenSettings}
+            onOpenLayoutEditor={handleOpenLayoutEditorFromHud}
             onRecenterGyro={handleRecenterGyro}
             onToggleMute={handleToggleMute}
             onToggleFullscreen={handleToggleFullscreen}
@@ -578,10 +620,24 @@ export default function App() {
         {/* Control Size, Sensitivity & Gyro Settings Modal */}
         <SettingsModal
           isOpen={settingsOpen}
+          isPortrait={isPortrait}
           onClose={handleCloseSettings}
           settings={controlSettings}
           onChange={setControlSettings}
           onRecenterGyro={handleRecenterGyro}
+          onOpenLayoutEditor={handleOpenLayoutEditorFromSettings}
+        />
+
+        {/* Drag-and-Drop HUD Button Position & Size Editor */}
+        <HudLayoutEditor
+          isOpen={layoutEditorOpen}
+          isPortrait={isPortrait}
+          settings={controlSettings}
+          onChange={setControlSettings}
+          onClose={handleCloseLayoutEditor}
+          onBackToSettings={
+            layoutFromSettings ? handleBackToSettingsFromLayout : undefined
+          }
         />
       </div>
     </div>
