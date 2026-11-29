@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { Play, RotateCcw, Unlock, Users, Wifi } from 'lucide-react';
+import { Globe, Play, RotateCcw, Unlock, Users } from 'lucide-react';
+import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { SECTORS } from '../game/banditLevels';
 import { RoomSnapshot } from '../game/types';
 
@@ -77,7 +78,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div className="max-w-2xl space-y-3 sm:space-y-5 my-auto">
         <div className="flex items-center gap-3.5 sm:gap-4">
           <img
-            src="/src/assets/images/bandit_z_icon_1795989854924.jpg"
+            src={banditZIcon}
             alt="Ikon Bandit Z Hacking"
             referrerPolicy="no-referrer"
             className="w-16 h-16 sm:w-22 sm:h-22 rounded-xl border border-rose-500/70 bg-[#05080d] object-cover shadow-2xl shrink-0"
@@ -165,11 +166,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             onClick={onOpenMultiplayer}
             className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/70 bg-cyan-950/85 hover:bg-cyan-900 px-4 py-3.5 text-xs sm:text-sm font-mono font-bold text-cyan-200 shadow-lg cursor-pointer transition-colors"
           >
-            <Wifi className="w-4 h-4 text-cyan-400" />
+            <Globe className="w-4 h-4 text-emerald-400" />
             <span>
               {multiplayerRoom
                 ? `SQUAD: ${multiplayerRoom.roomName} (${multiplayerRoom.players.length})`
-                : 'MULTIPLAYER WIFI / HOTSPOT'}
+                : 'MULTIPLAYER ONLINE / WIFI'}
             </span>
           </button>
 

@@ -27,20 +27,22 @@ jobs:
           java-version: "21"
 
       - name: Pasang dependencies
-        run: bun install --frozen-lockfile
+        run: bun install
 
       - name: Pasang Capacitor
         run: |
           bun add @capacitor/core @capacitor/android
-          bun add -d @capacitor/cli
+          bun add -d @capacitor/cli @capacitor/assets
           npx cap init "Bandit Protocol" com.lele59.banditprotocol --web-dir=dist
 
       - name: Build web (base relatif untuk APK)
         run: bunx vite build --base=./
 
-      - name: Tambah platform Android
+      - name: Tambah platform Android & Ikon APK Bandit Z
         run: |
           npx cap add android
+          bunx capacitor-assets generate --android --iconBackgroundColor '#01050E' --iconBackgroundColorDark '#01050E' --splashBackgroundColor '#01050E' --splashBackgroundColorDark '#01050E'
+          sed -i 's/android:launchMode="singleTask"/android:launchMode="singleTask" android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
           npx cap sync android
 
       - name: Build APK (debug)

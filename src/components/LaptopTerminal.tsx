@@ -7,10 +7,10 @@ import {
   EyeOff,
   HelpCircle,
   KeyRound,
-  Laptop,
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
+import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { audio } from '../game/audio';
 import {
   BANDIT_LEVELS,
@@ -213,7 +213,7 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
         <div className="flex items-center justify-between px-4 py-2.5 bg-[#121923] border-b border-slate-700/80">
           <div className="flex items-center gap-3">
             <img
-              src="/src/assets/images/bandit_z_icon_1795989854924.jpg"
+              src={banditZIcon}
               alt="Bandit Z Hacking"
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-lg border border-rose-500/60 bg-[#05080d] object-cover shrink-0"

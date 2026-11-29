@@ -2,6 +2,47 @@ import { NetworkInfo, RemotePlayerState, RoomSnapshot, RoomSummary } from './typ
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 
+const SERVER_URL_STORAGE_KEY = 'bandit_server_url_v1';
+const FALLBACK_PUBLIC_ONLINE_URL =
+  'https://ais-pre-43ueodyczpwkkt6xmxw6lf-1014622549873.asia-southeast1.run.app';
+
+export function getDefaultOnlineServerUrl(): string {
+  const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env
+    ?.VITE_SERVER_URL;
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl.replace(/\/+$/, '');
+  }
+
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname, port, origin } = window.location;
+    const isNativeShell =
+      protocol === 'capacitor:' ||
+      protocol === 'ionic:' ||
+      protocol === 'file:' ||
+      (hostname === 'localhost' && port !== '3000');
+
+    if (!isNativeShell && (protocol === 'http:' || protocol === 'https:')) {
+      return origin.replace(/\/+$/, '');
+    }
+  }
+  return FALLBACK_PUBLIC_ONLINE_URL;
+}
+
+export function normalizeServerUrl(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 export interface MultiplayerEvents {
   onStatusChange?: (status: ConnectionStatus) => void;
   onRoomChange?: (room: RoomSnapshot | null, myPlayerId: string | null) => void;
@@ -41,6 +82,21 @@ export class MultiplayerClient {
   private pendingAction: (() => void) | null = null;
   private intentionalDisconnect = false;
   private reconnectTimer: number | null = null;
+  private serverUrl: string;
+
+  constructor() {
+    let initial = getDefaultOnlineServerUrl();
+    try {
+      const saved = localStorage.getItem(SERVER_URL_STORAGE_KEY);
+      if (saved) {
+        const normalized = normalizeServerUrl(saved);
+        if (normalized) initial = normalized;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    this.serverUrl = initial;
+  }
 
   public setEvents(events: MultiplayerEvents) {
     this.events = events;
@@ -56,6 +112,57 @@ export class MultiplayerClient {
 
   public getRoom(): RoomSnapshot | null {
     return this.room;
+  }
+
+  public getServerUrl(): string {
+    return this.serverUrl;
+  }
+
+  public isUsingOnlineDefault(): boolean {
+    return this.serverUrl === getDefaultOnlineServerUrl();
+  }
+
+  public setServerUrl(rawUrl: string): boolean {
+    const normalized = normalizeServerUrl(rawUrl);
+    if (!normalized) return false;
+
+    if (normalized !== this.serverUrl) {
+      this.leaveRoom();
+      if (this.ws) {
+        this.ws.close();
+        this.ws = null;
+      }
+      this.serverUrl = normalized;
+      try {
+        localStorage.setItem(SERVER_URL_STORAGE_KEY, normalized);
+      } catch {
+        // Ignore
+      }
+    }
+    return true;
+  }
+
+  public resetToOnlineServer() {
+    const def = getDefaultOnlineServerUrl();
+    try {
+      localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    if (this.serverUrl !== def) {
+      this.leaveRoom();
+      if (this.ws) {
+        this.ws.close();
+        this.ws = null;
+      }
+      this.serverUrl = def;
+    }
+  }
+
+  private getWebSocketUrl(): string {
+    const parsed = new URL(this.serverUrl);
+    const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${parsed.host}/ws`;
   }
 
   private setStatus(status: ConnectionStatus) {
@@ -99,8 +206,7 @@ export class MultiplayerClient {
     this.intentionalDisconnect = false;
     this.setStatus('connecting');
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws`;
+    const url = this.getWebSocketUrl();
     const ws = new WebSocket(url);
     this.ws = ws;
 
@@ -144,7 +250,9 @@ export class MultiplayerClient {
     };
 
     ws.onerror = () => {
-      this.events.onError?.('Gagal terhubung ke server WiFi / Hotspot.');
+      this.events.onError?.(
+        'Gagal terhubung ke server multiplayer. Pastikan koneksi Internet atau alamat WiFi/Hotspot aktif.'
+      );
     };
   }
 
@@ -274,13 +382,15 @@ export class MultiplayerClient {
   public createRoom(
     playerName: string,
     roomName: string,
-    progress: { clearedLevels: number[]; activeLevel: number; currentSector: number }
+    progress: { clearedLevels: number[]; activeLevel: number; currentSector: number },
+    mode: 'online' | 'lan' = 'online'
   ) {
     this.ensureSocket(() => {
       this.send({
         type: 'create_room',
         playerName,
         roomName,
+        mode,
         clearedLevels: progress.clearedLevels,
         activeLevel: progress.activeLevel,
         currentSector: progress.currentSector,
@@ -348,13 +458,15 @@ export class MultiplayerClient {
   }
 
   public async fetchNetworkInfo(): Promise<NetworkInfo> {
-    const res = await fetch('/api/network-info');
+    const res = await fetch(`${this.serverUrl}/api/network-info`);
     if (!res.ok) throw new Error('Gagal membaca info jaringan');
     return (await res.json()) as NetworkInfo;
   }
 
   public async fetchRooms(query = ''): Promise<RoomSummary[]> {
-    const url = query ? `/api/rooms?q=${encodeURIComponent(query)}` : '/api/rooms';
+    const url = query
+      ? `${this.serverUrl}/api/rooms?q=${encodeURIComponent(query)}`
+      : `${this.serverUrl}/api/rooms`;
     const res = await fetch(url);
     if (!res.ok) throw new Error('Gagal membaca daftar room');
     const data = (await res.json()) as { rooms: RoomSummary[] };

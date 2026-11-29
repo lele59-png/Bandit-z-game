@@ -50,6 +50,7 @@ interface ServerRoom {
   hostId: string;
   activeLevel: number;
   currentSector: number;
+  mode: 'online' | 'lan';
   clearedLevels: Set<number>;
   createdAt: number;
   players: Map<string, ServerPlayer>;
@@ -206,7 +207,8 @@ function getLanNetworkInfo() {
   });
 
   const urls = lanIps.map((item) => `http://${item.address}:${PORT}`);
-  return { port: PORT, lanIps, urls };
+  const onlineUrl = process.env.APP_URL?.trim() || null;
+  return { port: PORT, onlineUrl, lanIps, urls };
 }
 
 function findRoomByCodeOrName(rawQuery: string): ServerRoom | undefined {
@@ -240,6 +242,30 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '32kb' }));
 
+  // Allow public unauthenticated room-directory & health requests from APK WebViews and web clients
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    let playerCount = 0;
+    for (const r of rooms.values()) playerCount += r.players.size;
+    res.json({ ok: true, rooms: rooms.size, players: playerCount });
+  });
+
   app.get('/api/network-info', (_req, res) => {
     res.json(getLanNetworkInfo());
   });
@@ -262,6 +288,7 @@ async function startServer() {
           maxPlayers: MAX_PLAYERS_PER_ROOM,
           sector: room.currentSector,
           activeLevel: room.activeLevel,
+          mode: room.mode,
           createdAt: room.createdAt,
         };
       });
@@ -353,6 +380,7 @@ async function startServer() {
 
         const activeLevel = clampFinite(Math.floor(Number(msg.activeLevel ?? 0)), 0, 33, 0);
         const currentSector = getSectorForLevelId(activeLevel);
+        const roomMode: 'online' | 'lan' = msg.mode === 'lan' ? 'lan' : 'online';
 
         const hostPlayer: ServerPlayer = {
           id: meta.playerId,
@@ -379,6 +407,7 @@ async function startServer() {
           hostId: meta.playerId,
           activeLevel,
           currentSector,
+          mode: roomMode,
           clearedLevels: initialCleared,
           createdAt: Date.now(),
           players: new Map([[meta.playerId, hostPlayer]]),

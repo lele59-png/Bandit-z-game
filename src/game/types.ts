@@ -116,6 +116,7 @@ export interface RoomSummary {
   maxPlayers: number;
   sector: number;
   activeLevel: number;
+  mode?: 'online' | 'lan';
   createdAt: number;
 }
 
@@ -131,6 +132,7 @@ export interface RoomSnapshot {
 
 export interface NetworkInfo {
   port: number;
+  onlineUrl: string | null;
   lanIps: { address: string; interfaceName: string }[];
   urls: string[];
 }

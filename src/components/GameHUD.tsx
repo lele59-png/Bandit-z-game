@@ -17,6 +17,7 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
+import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { SECTORS, getLevelData } from '../game/banditLevels';
 import { HudSnapshot, RoomSnapshot } from '../game/types';
 
@@ -87,7 +88,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
               <img
-                src="/src/assets/images/bandit_z_icon_1795989854924.jpg"
+                src={banditZIcon}
                 alt="Bandit Z"
                 referrerPolicy="no-referrer"
                 className="w-6 h-6 rounded border border-rose-500/70 bg-[#05080d] object-cover shrink-0"
@@ -159,7 +160,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           >
             <Wifi className="w-4 h-4 text-cyan-400" />
             <span className="hidden sm:inline">
-              {multiplayerRoom ? `SQUAD (${multiplayerRoom.players.length})` : 'WIFI / ROOM'}
+              {multiplayerRoom ? `SQUAD (${multiplayerRoom.players.length})` : 'ONLINE / WIFI'}
             </span>
           </button>
 
