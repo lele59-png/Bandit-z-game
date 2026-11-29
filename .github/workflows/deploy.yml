@@ -1,21 +1,15 @@
-name: Build & Deploy ke GitHub Pages
+name: Build APK Android
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout kod
@@ -26,32 +20,38 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Pasang dependencies (ikut bun.lock)
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Pasang dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build projek
-        env:
-          REPO_NAME: ${{ github.event.repository.name }}
+      - name: Pasang Capacitor
         run: |
-          if [[ "$REPO_NAME" == *.github.io ]]; then
-            BASE="/"
-          else
-            BASE="/$REPO_NAME/"
-          fi
-          bunx vite build --base="$BASE"
+          bun add @capacitor/core @capacitor/android
+          bun add -d @capacitor/cli
+          npx cap init "Bandit Protocol" com.lele59.banditprotocol --web-dir=dist
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Build web (base relatif untuk APK)
+        run: bunx vite build --base=./
+
+      - name: Tambah platform Android
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Build APK (debug)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          path: ./dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy ke GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          name: bandit-protocol-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
