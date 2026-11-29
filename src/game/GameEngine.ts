@@ -1,0 +1,1229 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { audio } from './audio';
+import { BANDIT_LEVELS, SECTORS, getSectorForLevel } from './banditLevels';
+import { OperativeRig, createOperativeModel } from './models';
+import { ProceduralTexturePack, createProceduralTextures } from './textures';
+import { GamePhase, HudSnapshot } from './types';
+import { BuiltSectorWorld, buildSectorWorld } from './worldBuilder';
+
+const _moveVec = new THREE.Vector3();
+const _camDesired = new THREE.Vector3();
+const _camLookTarget = new THREE.Vector3();
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+
+interface ParticleSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  mesh: THREE.Mesh;
+}
+
+interface DroneBolt {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  mesh: THREE.Mesh;
+}
+
+export class GameEngine {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private isSoftwareGl: boolean;
+  private frameId = 0;
+  private disposed = false;
+
+  private textures!: ProceduralTexturePack;
+  private operative!: OperativeRig;
+  private world: BuiltSectorWorld | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+
+  private particles: ParticleSlot[] = [];
+  private bolts: DroneBolt[] = [];
+
+  // Simulation state
+  private clock = new THREE.Clock();
+  private phase: GamePhase = 'title';
+  private currentSector = 1;
+  private activeLevel = 0;
+  private highestUnlockedLevel = 0;
+  private clearedLevels = new Set<number>();
+  private score = 0;
+
+  // Operative kinematics
+  private playerPos = new THREE.Vector3(0, 0, 8.5);
+  private playerVel = new THREE.Vector3(0, 0, 0);
+  private playerYaw = Math.PI; // facing -Z down the corridor
+  private grounded = true;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+  private dashTimer = 0;
+  private dashCooldown = 0;
+  private invulnTimer = 0;
+  private hitFlashTimer = 0;
+  private hitstopTimer = 0;
+  private empVisualTimer = 0;
+
+  private hp = 100;
+  private maxHp = 100;
+  private empCharge = 100;
+  private maxEmpCharge = 100;
+  private statusMessage = '';
+  private statusTimer = 0;
+
+  // Camera orbit & shake
+  private camYaw = 0;
+  private camPitch = 0.42;
+  private camDist = 9.2;
+  private camPosSmooth = new THREE.Vector3(0, 6, 18);
+  private shakeIntensity = 0;
+  private isDragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // Input state
+  private heldKeys = new Set<string>();
+  private jumpJustPressed = false;
+  private dashJustPressed = false;
+  private empJustPressed = false;
+  private interactJustPressed = false;
+
+  private onHudUpdate: (snapshot: HudSnapshot) => void;
+  private onOpenTerminal: (level: number) => void;
+  private lastHudPush = 0;
+
+  constructor(
+    container: HTMLElement,
+    initialProgress: {
+      highestUnlockedLevel: number;
+      clearedLevels: number[];
+      score: number;
+    },
+    callbacks: {
+      onHudUpdate: (snapshot: HudSnapshot) => void;
+      onOpenTerminal: (level: number) => void;
+    }
+  ) {
+    this.container = container;
+    this.onHudUpdate = callbacks.onHudUpdate;
+    this.onOpenTerminal = callbacks.onOpenTerminal;
+
+    this.highestUnlockedLevel = initialProgress.highestUnlockedLevel;
+    initialProgress.clearedLevels.forEach((l) => this.clearedLevels.add(l));
+    this.score = initialProgress.score;
+
+    // 1. Software-WebGL probe
+    this.isSoftwareGl = (() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    // 2. Renderer setup
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(this.renderer.domElement);
+
+    // 3. Scene & Studio RoomEnvironment
+    this.scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // 4. Camera
+    this.camera = new THREE.PerspectiveCamera(
+      55,
+      container.clientWidth / Math.max(1, container.clientHeight),
+      0.1,
+      260
+    );
+
+    // 5. Balanced 3-Point Studio Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0f172a, 0.72);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xfff4e0, 1.85);
+    this.keyLight.position.set(18, 28, 16);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 90;
+    const d = 24;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    this.rimLight.position.set(-16, 12, -24);
+    this.scene.add(this.rimLight);
+
+    // 6. Initialize Particle & Bolt Pools
+    const partGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    for (let i = 0; i < 48; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 1 });
+      const mesh = new THREE.Mesh(partGeo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.particles.push({
+        active: false,
+        life: 0,
+        maxLife: 0.5,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        mesh,
+      });
+    }
+
+    const boltGeo = new THREE.SphereGeometry(0.18, 8, 8);
+    const boltMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+    for (let i = 0; i < 16; i++) {
+      const mesh = new THREE.Mesh(boltGeo, boltMat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.bolts.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        life: 0,
+        mesh,
+      });
+    }
+
+    // 7. Load initial sector
+    this.buildSector(1, 0);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.pushHud(true);
+    this.tick();
+  }
+
+  private buildSector(sectorId: number, spawnAtLevel?: number) {
+    const sector = SECTORS.find((s) => s.id === sectorId) || SECTORS[0];
+    this.currentSector = sector.id;
+    this.activeLevel =
+      spawnAtLevel !== undefined ? spawnAtLevel : sector.levelRange[0];
+
+    if (this.world) {
+      this.scene.remove(this.world.group);
+      this.world.dispose();
+      this.world = null;
+    }
+    if (this.operative) {
+      this.scene.remove(this.operative.root);
+    }
+    if (this.textures) {
+      this.textures.dispose();
+    }
+
+    this.scene.background = new THREE.Color(sector.fogColor);
+    this.scene.fog = new THREE.FogExp2(sector.fogColor, 0.017);
+
+    this.textures = createProceduralTextures(this.renderer, sector.ambientHex);
+    this.world = buildSectorWorld(
+      sector,
+      this.textures,
+      Array.from(this.clearedLevels)
+    );
+    this.scene.add(this.world.group);
+
+    this.operative = createOperativeModel(this.textures, sector.accentColor);
+    this.scene.add(this.operative.root);
+
+    // Position operative at spawn or near requested level terminal
+    const targetNode = this.world.terminals.find((t) => t.level === this.activeLevel);
+    if (targetNode && this.activeLevel > sector.levelRange[0]) {
+      this.playerPos.set(
+        0,
+        0,
+        Math.min(this.world.maxZ - 2, targetNode.position.z + 5.0)
+      );
+    } else {
+      this.playerPos.copy(this.world.spawnPoint);
+    }
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.operative.root.position.copy(this.playerPos);
+
+    // Clear active bolts
+    this.bolts.forEach((b) => {
+      b.active = false;
+      b.mesh.visible = false;
+    });
+
+    this.hp = this.maxHp;
+    this.empCharge = this.maxEmpCharge;
+  }
+
+  public startNewGame() {
+    audio.unlock();
+    this.hp = this.maxHp;
+    this.empCharge = this.maxEmpCharge;
+    this.phase = 'playing';
+    this.buildSector(getSectorForLevel(this.activeLevel).id, this.activeLevel);
+    this.setStatus(`Infiltrasi Sektor 0${this.currentSector} dimulai! Dekati Server Node Bandit ${String(this.activeLevel).padStart(2, '0')}.`);
+    this.pushHud(true);
+  }
+
+  public jumpToSector(sectorId: number, level?: number) {
+    audio.unlock();
+    const sector = SECTORS.find((s) => s.id === sectorId) || SECTORS[0];
+    const targetLvl = level ?? sector.levelRange[0];
+    this.buildSector(sectorId, targetLvl);
+    this.phase = 'playing';
+    this.setStatus(`Memasuki ${sector.name} — Target: Bandit ${String(targetLvl).padStart(2, '0')}`);
+    this.pushHud(true);
+  }
+
+  public pauseGame() {
+    if (this.phase === 'playing') {
+      this.phase = 'paused';
+      this.heldKeys.clear();
+      this.pushHud(true);
+    }
+  }
+
+  public resumeGame() {
+    if (this.phase === 'paused' || this.phase === 'terminal') {
+      this.phase = 'playing';
+      this.heldKeys.clear();
+      this.pushHud(true);
+    }
+  }
+
+  public openTerminalMode(level: number) {
+    this.activeLevel = level;
+    this.phase = 'terminal';
+    this.heldKeys.clear();
+    audio.playTerminalOpen();
+    this.onOpenTerminal(level);
+    this.pushHud(true);
+  }
+
+  public closeTerminalMode() {
+    if (this.phase === 'terminal') {
+      this.phase = 'playing';
+      this.heldKeys.clear();
+      this.pushHud(true);
+    }
+  }
+
+  public markLevelSolved(level: number) {
+    const firstClear = !this.clearedLevels.has(level);
+    this.clearedLevels.add(level);
+    if (firstClear) {
+      this.score += 250 + level * 25;
+      this.hp = Math.min(this.maxHp, this.hp + 20);
+      this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + 35);
+    }
+    const nextLevel = level + 1;
+    if (nextLevel > this.highestUnlockedLevel && nextLevel < BANDIT_LEVELS.length) {
+      this.highestUnlockedLevel = nextLevel;
+    }
+
+    // Update 3D terminal & blast gate visuals
+    if (this.world) {
+      const term = this.world.terminals.find((t) => t.level === level);
+      if (term) {
+        term.cleared = true;
+        term.rig.beaconMat.color.setHex(0x22c55e);
+        term.rig.beaconMat.emissive.setHex(0x22c55e);
+        (term.rig.haloRing.material as THREE.MeshBasicMaterial).color.setHex(0x22c55e);
+        this.spawnBurst(term.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x22c55e, 16);
+      }
+      const gate = this.world.gates.find((g) => g.levelRequired === level);
+      if (gate) {
+        gate.rig.statusMat.color.setHex(0x22c55e);
+        gate.rig.statusMat.emissive.setHex(0x22c55e);
+        gate.rig.laserField.visible = false;
+      }
+    }
+
+    audio.playAccessGranted();
+
+    if (level >= 33) {
+      this.phase = 'victory';
+      this.score += 2000;
+      this.pushHud(true);
+      return;
+    }
+
+    this.activeLevel = nextLevel;
+    const nextSector = getSectorForLevel(nextLevel);
+    if (nextSector.id !== this.currentSector) {
+      this.phase = 'playing';
+      this.buildSector(nextSector.id, nextLevel);
+      this.setStatus(`Gerbang Sektor ${nextSector.id} terbuka! Melanjutkan ke Bandit ${String(nextLevel).padStart(2, '0')}.`);
+    } else {
+      this.phase = 'playing';
+      this.setStatus(`Blast Gate Bandit ${String(level).padStart(2, '0')} terbuka! Maju ke node berikutnya.`);
+    }
+    this.pushHud(true);
+  }
+
+  public retrySector() {
+    audio.unlock();
+    this.buildSector(this.currentSector, this.activeLevel);
+    this.phase = 'playing';
+    this.setStatus('Operative di-reboot ke awal sektor.');
+    this.pushHud(true);
+  }
+
+  public returnToTitle() {
+    this.phase = 'title';
+    this.heldKeys.clear();
+    this.pushHud(true);
+  }
+
+  public unlockAllProgress() {
+    this.highestUnlockedLevel = 33;
+    this.pushHud(true);
+  }
+
+  public resetProgress() {
+    this.highestUnlockedLevel = 0;
+    this.clearedLevels.clear();
+    this.score = 0;
+    this.activeLevel = 0;
+    this.buildSector(1, 0);
+    this.phase = 'title';
+    this.pushHud(true);
+  }
+
+  public setMuted(muted: boolean) {
+    audio.setMuted(muted);
+    this.pushHud(true);
+  }
+
+  private setStatus(msg: string) {
+    this.statusMessage = msg;
+    this.statusTimer = 4.2;
+  }
+
+  private spawnBurst(origin: THREE.Vector3, colorHex: number, count: number) {
+    let spawned = 0;
+    for (const p of this.particles) {
+      if (!p.active && spawned < count) {
+        p.active = true;
+        p.life = 0;
+        p.maxLife = 0.35 + Math.random() * 0.35;
+        p.pos.copy(origin);
+        p.vel.set(
+          (Math.random() - 0.5) * 8,
+          2 + Math.random() * 6,
+          (Math.random() - 0.5) * 8
+        );
+        (p.mesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+        (p.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+        p.mesh.position.copy(p.pos);
+        p.mesh.visible = true;
+        spawned++;
+      }
+    }
+  }
+
+  private triggerEmp() {
+    if (this.empCharge < 35) {
+      this.setStatus('Energi EMP belum cukup (butuh 35%)!');
+      audio.playError();
+      return;
+    }
+    this.empCharge = Math.max(0, this.empCharge - 35);
+    this.empVisualTimer = 0.45;
+    this.hitstopTimer = 0.04;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
+    audio.playEmpPulse();
+    this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), 0x38bdf8, 18);
+
+    if (this.world) {
+      let stunned = 0;
+      for (const drone of this.world.drones) {
+        if (drone.rig.root.position.distanceTo(this.playerPos) < 8.0) {
+          drone.stunTimer = 5.0;
+          drone.windupTimer = 0;
+          drone.rig.stunSparkGroup.visible = true;
+          drone.rig.eyeMat.color.setHex(0x38bdf8);
+          drone.rig.eyeMat.emissive.setHex(0x38bdf8);
+          this.score += 50;
+          stunned++;
+        }
+      }
+      for (const laser of this.world.lasers) {
+        if (Math.abs(laser.zPos - this.playerPos.z) < 7.5) {
+          laser.disabledTimer = 5.0;
+          laser.mesh.visible = false;
+        }
+      }
+      if (stunned > 0) {
+        this.setStatus(`Pulsa EMP melumpuhkan ${stunned} Sentinel Drone selama 5 detik!`);
+      }
+    }
+  }
+
+  private damagePlayer(amount: number) {
+    if (this.invulnTimer > 0 || this.dashTimer > 0 || this.phase !== 'playing') return;
+    this.hp = Math.max(0, this.hp - amount);
+    this.invulnTimer = 1.0;
+    this.hitFlashTimer = 0.22;
+    this.hitstopTimer = 0.045;
+    this.shakeIntensity = 0.42;
+    audio.playHit();
+    this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), 0xf43f5e, 14);
+    if (this.hp <= 0) {
+      this.phase = 'gameover';
+      this.pushHud(true);
+    }
+  }
+
+  private bindEvents() {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('wheel', this.handleWheel, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
+  }
+
+  private handleResize = () => {
+    if (this.disposed) return;
+    const w = this.container.clientWidth;
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    // Do not intercept keys when typing inside Terminal input
+    if (this.phase === 'terminal') return;
+    if (e.code === 'Escape') {
+      if (this.phase === 'playing') this.pauseGame();
+      else if (this.phase === 'paused') this.resumeGame();
+      return;
+    }
+    if (this.phase !== 'playing') return;
+
+    if (e.code === 'Space' && !this.heldKeys.has('Space')) {
+      this.jumpJustPressed = true;
+    }
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !this.heldKeys.has(e.code)) {
+      this.dashJustPressed = true;
+    }
+    if (e.code === 'KeyF' && !this.heldKeys.has('KeyF')) {
+      this.empJustPressed = true;
+    }
+    if (e.code === 'KeyE' && !this.heldKeys.has('KeyE')) {
+      this.interactJustPressed = true;
+    }
+    if (e.code === 'Tab') {
+      e.preventDefault();
+      this.openTerminalMode(this.findNearbyOrActiveLevel());
+      return;
+    }
+
+    this.heldKeys.add(e.code);
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    this.heldKeys.delete(e.code);
+  };
+
+  private handleBlur = () => {
+    this.heldKeys.clear();
+    this.isDragging = false;
+  };
+
+  private handlePointerDown = (e: PointerEvent) => {
+    audio.unlock();
+    if (e.button === 0 && this.phase === 'playing') {
+      this.isDragging = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent) => {
+    if (!this.isDragging || this.phase !== 'playing') return;
+    const rawDx = e.clientX - this.lastPointerX;
+    const rawDy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    const isRotatedLandscape = window.innerHeight > window.innerWidth;
+    const dx = isRotatedLandscape ? rawDy : rawDx;
+    const dy = isRotatedLandscape ? -rawDx : rawDy;
+    this.camYaw -= dx * 0.0055;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, 0.16, 1.05);
+  };
+
+  private handlePointerUp = () => {
+    this.isDragging = false;
+  };
+
+  private handleWheel = (e: WheelEvent) => {
+    if (this.phase !== 'playing') return;
+    this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.006, 5.5, 16);
+  };
+
+  private findNearbyOrActiveLevel(): number {
+    if (this.world) {
+      let bestDist = 4.2;
+      let found: number | null = null;
+      for (const t of this.world.terminals) {
+        const d = t.position.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          found = t.level;
+        }
+      }
+      if (found !== null) return found;
+    }
+    return this.activeLevel;
+  }
+
+  private tick = () => {
+    if (this.disposed) return;
+
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
+    const elapsed = this.clock.elapsedTime;
+
+    if (this.phase === 'playing') {
+      if (this.hitstopTimer > 0) {
+        this.hitstopTimer -= dt;
+      } else {
+        this.updateGameplay(dt, elapsed);
+      }
+    } else {
+      this.updateAmbientScene(dt, elapsed);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+
+    const now = performance.now();
+    if (now - this.lastHudPush > 90) {
+      this.pushHud(false);
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private afterDraw(cb: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updateAmbientScene(dt: number, elapsed: number) {
+    if (this.phase === 'title') {
+      // Atmospheric live-world camera pan on Title Screen
+      const panAngle = elapsed * 0.18;
+      this.camera.position.set(
+        Math.sin(panAngle) * 14,
+        7.5 + Math.sin(elapsed * 0.35) * 1.2,
+        4 + Math.cos(panAngle) * 11
+      );
+      this.camera.lookAt(0, 1.5, -14);
+    } else if (this.phase === 'terminal') {
+      // Realistic human two-handed laptop hacking pose
+      this.operative.laptopGroup.visible = true;
+      this.operative.laptopLid.rotation.x = THREE.MathUtils.damp(
+        this.operative.laptopLid.rotation.x,
+        -0.32,
+        10,
+        dt
+      );
+      this.operative.leftArm.rotation.x = THREE.MathUtils.damp(this.operative.leftArm.rotation.x, -0.58, 10, dt);
+      this.operative.rightArm.rotation.x = THREE.MathUtils.damp(this.operative.rightArm.rotation.x, -0.58, 10, dt);
+      this.operative.leftElbow.rotation.x = THREE.MathUtils.damp(this.operative.leftElbow.rotation.x, -1.05, 10, dt);
+      this.operative.rightElbow.rotation.x = THREE.MathUtils.damp(this.operative.rightElbow.rotation.x, -1.05, 10, dt);
+      this.operative.headGroup.rotation.x = THREE.MathUtils.damp(this.operative.headGroup.rotation.x, 0.28, 8, dt);
+      this.operative.spineGroup.rotation.x = THREE.MathUtils.damp(this.operative.spineGroup.rotation.x, 0.08, 8, dt);
+    }
+  }
+
+  private updateGameplay(dt: number, elapsed: number) {
+    if (!this.world) return;
+
+    // 1. Cooldowns & Regens
+    if (this.statusTimer > 0) {
+      this.statusTimer -= dt;
+      if (this.statusTimer <= 0) this.statusMessage = '';
+    }
+    this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + dt * 9);
+    if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.hitFlashTimer > 0) {
+      this.hitFlashTimer -= dt;
+      this.operative.visorMat.emissive.setHex(
+        this.hitFlashTimer > 0 ? 0xf43f5e : SECTORS[this.currentSector - 1].accentColor
+      );
+    }
+    this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 10, dt);
+
+    // 2. Edge-triggered Actions
+    if (this.jumpJustPressed) {
+      this.jumpBufferTimer = 0.13;
+      this.jumpJustPressed = false;
+    } else if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer -= dt;
+    }
+
+    if (this.dashJustPressed) {
+      this.dashJustPressed = false;
+      if (this.dashCooldown <= 0) {
+        this.dashTimer = 0.2;
+        this.dashCooldown = 1.05;
+        audio.playDash();
+        this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.6, 0)), 0x38bdf8, 10);
+      }
+    }
+
+    if (this.empJustPressed) {
+      this.empJustPressed = false;
+      this.triggerEmp();
+    }
+
+    if (this.interactJustPressed) {
+      this.interactJustPressed = false;
+      const nearby = this.findNearbyOrActiveLevel();
+      const node = this.world.terminals.find((t) => t.level === nearby);
+      if (node && node.position.distanceTo(this.playerPos) < 4.2) {
+        this.openTerminalMode(nearby);
+        return;
+      } else {
+        this.openTerminalMode(this.activeLevel);
+        return;
+      }
+    }
+
+    // 3. Movement vector relative to camera yaw
+    const inputX =
+      (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight') ? 1 : 0) -
+      (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft') ? 1 : 0);
+    const inputZ =
+      (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0) -
+      (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0);
+
+    _forward.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
+    _right.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
+    _moveVec.set(0, 0, 0);
+    _moveVec.addScaledVector(_forward, -inputZ);
+    _moveVec.addScaledVector(_right, inputX);
+
+    const isMoving = _moveVec.lengthSq() > 0.001;
+    if (isMoving) {
+      _moveVec.normalize();
+      const targetYaw = Math.atan2(_moveVec.x, _moveVec.z);
+      // Shortest-angle lerp
+      let diff = targetYaw - this.playerYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.playerYaw += diff * (1 - Math.exp(-14 * dt));
+    }
+
+    const baseSpeed = 7.6;
+    if (this.dashTimer > 0) {
+      this.dashTimer -= dt;
+      const dashSpeed = 19.5;
+      this.playerVel.x = Math.sin(this.playerYaw) * dashSpeed;
+      this.playerVel.z = Math.cos(this.playerYaw) * dashSpeed;
+    } else if (isMoving) {
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _moveVec.x * baseSpeed, 14, dt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, _moveVec.z * baseSpeed, 14, dt);
+      if (this.grounded) audio.playFootstep(elapsed);
+    } else {
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 14, dt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 14, dt);
+    }
+
+    // 4. Jump with Coyote Time & Input Buffer
+    if (this.grounded) {
+      this.coyoteTimer = 0.12;
+    } else if (this.coyoteTimer > 0) {
+      this.coyoteTimer -= dt;
+    }
+
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      this.playerVel.y = 9.4;
+      this.grounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+      audio.playJump();
+      // Squash & stretch impulse
+      this.operative.bodyGroup.scale.set(0.86, 1.18, 0.86);
+    }
+
+    // Gravity
+    this.playerVel.y -= 24 * dt;
+
+    // 5. Integrate X/Z and collide against platforms & closed Blast Gates
+    const playerRadius = 0.42;
+    const prevY = this.playerPos.y;
+
+    this.playerPos.x += this.playerVel.x * dt;
+    this.playerPos.z += this.playerVel.z * dt;
+
+    // Arena boundary clamp
+    this.playerPos.x = THREE.MathUtils.clamp(
+      this.playerPos.x,
+      -this.world.maxHalfWidth,
+      this.world.maxHalfWidth
+    );
+    this.playerPos.z = THREE.MathUtils.clamp(
+      this.playerPos.z,
+      this.world.minZ + 1,
+      this.world.maxZ - 1
+    );
+
+    // Platform horizontal & vertical collision
+    let floorY = 0;
+    for (const p of this.world.platforms) {
+      const withinX =
+        this.playerPos.x + playerRadius > p.minX &&
+        this.playerPos.x - playerRadius < p.maxX;
+      const withinZ =
+        this.playerPos.z + playerRadius > p.minZ &&
+        this.playerPos.z - playerRadius < p.maxZ;
+
+      if (withinX && withinZ) {
+        if (prevY >= p.maxY - 0.18 && this.playerVel.y <= 0) {
+          floorY = Math.max(floorY, p.maxY);
+        } else if (this.playerPos.y < p.maxY - 0.2) {
+          // Push out horizontally along shallowest overlap
+          const overlapL = Math.abs(this.playerPos.x + playerRadius - p.minX);
+          const overlapR = Math.abs(p.maxX - (this.playerPos.x - playerRadius));
+          const overlapF = Math.abs(this.playerPos.z + playerRadius - p.minZ);
+          const overlapB = Math.abs(p.maxZ - (this.playerPos.z - playerRadius));
+          const minOverlap = Math.min(overlapL, overlapR, overlapF, overlapB);
+          if (minOverlap === overlapL) this.playerPos.x = p.minX - playerRadius;
+          else if (minOverlap === overlapR) this.playerPos.x = p.maxX + playerRadius;
+          else if (minOverlap === overlapF) this.playerPos.z = p.minZ - playerRadius;
+          else this.playerPos.z = p.maxZ + playerRadius;
+        }
+      }
+    }
+
+    // Closed Blast Gate barrier collision
+    for (const gate of this.world.gates) {
+      const targetOpen = this.clearedLevels.has(gate.levelRequired) ? 1 : 0;
+      gate.openProgress = THREE.MathUtils.damp(gate.openProgress, targetOpen, 7, dt);
+      gate.rig.leftDoor.position.x = -1.55 - gate.openProgress * 2.8;
+      gate.rig.rightDoor.position.x = 1.55 + gate.openProgress * 2.8;
+
+      if (targetOpen === 0 && Math.abs(this.playerPos.x) < gate.halfWidth + 0.4) {
+        if (Math.abs(this.playerPos.z - gate.zPos) < 0.7) {
+          if (this.playerPos.z > gate.zPos) {
+            this.playerPos.z = gate.zPos + 0.7;
+          } else {
+            this.playerPos.z = gate.zPos - 0.7;
+          }
+          if (!this.statusMessage) {
+            this.setStatus(
+              `Gerbang terkunci! Selesaikan Bandit ${String(gate.levelRequired).padStart(2, '0')} di Terminal Laptop [E / Tab].`
+            );
+          }
+        }
+      }
+    }
+
+    // Vertical integration
+    this.playerPos.y += this.playerVel.y * dt;
+    if (this.playerPos.y <= floorY) {
+      if (!this.grounded && this.playerVel.y < -5) {
+        this.operative.bodyGroup.scale.set(1.15, 0.84, 1.15);
+      }
+      this.playerPos.y = floorY;
+      this.playerVel.y = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+
+    // 6. Animate Realistic Human Operative Rig
+    this.operative.laptopGroup.visible = false;
+    this.operative.root.position.copy(this.playerPos);
+    this.operative.root.rotation.y = this.playerYaw;
+    this.operative.bodyGroup.scale.x = THREE.MathUtils.damp(this.operative.bodyGroup.scale.x, 1, 12, dt);
+    this.operative.bodyGroup.scale.y = THREE.MathUtils.damp(this.operative.bodyGroup.scale.y, 1, 12, dt);
+    this.operative.bodyGroup.scale.z = THREE.MathUtils.damp(this.operative.bodyGroup.scale.z, 1, 12, dt);
+
+    const speedRatio = Math.min(1, Math.hypot(this.playerVel.x, this.playerVel.z) / baseSpeed);
+    const strideFreq = 11.5;
+    const phase = elapsed * strideFreq;
+
+    if (!this.grounded) {
+      // Airborne human jump/fall pose: knees slightly tucked, arms balanced out
+      this.operative.leftLeg.rotation.x = THREE.MathUtils.damp(this.operative.leftLeg.rotation.x, -0.45, 10, dt);
+      this.operative.rightLeg.rotation.x = THREE.MathUtils.damp(this.operative.rightLeg.rotation.x, 0.25, 10, dt);
+      this.operative.leftKnee.rotation.x = THREE.MathUtils.damp(this.operative.leftKnee.rotation.x, 0.72, 10, dt);
+      this.operative.rightKnee.rotation.x = THREE.MathUtils.damp(this.operative.rightKnee.rotation.x, 0.48, 10, dt);
+      this.operative.leftArm.rotation.x = THREE.MathUtils.damp(this.operative.leftArm.rotation.x, -0.55, 10, dt);
+      this.operative.rightArm.rotation.x = THREE.MathUtils.damp(this.operative.rightArm.rotation.x, 0.35, 10, dt);
+      this.operative.leftElbow.rotation.x = THREE.MathUtils.damp(this.operative.leftElbow.rotation.x, -0.6, 10, dt);
+      this.operative.rightElbow.rotation.x = THREE.MathUtils.damp(this.operative.rightElbow.rotation.x, -0.5, 10, dt);
+      this.operative.bodyGroup.position.y = THREE.MathUtils.damp(this.operative.bodyGroup.position.y, 0, 12, dt);
+      this.operative.spineGroup.rotation.x = THREE.MathUtils.damp(this.operative.spineGroup.rotation.x, 0.12, 10, dt);
+      this.operative.spineGroup.rotation.y = THREE.MathUtils.damp(this.operative.spineGroup.rotation.y, 0, 10, dt);
+    } else if (isMoving && speedRatio > 0.08) {
+      // Natural human running/walking gait with knee bend, elbow bend, torso counter-twist & vertical bob
+      const legSwing = Math.sin(phase) * 0.62 * speedRatio;
+      const armSwing = Math.sin(phase) * 0.52 * speedRatio;
+      const leftKneeBend = Math.max(0.08, -Math.cos(phase) * 0.68 * speedRatio + 0.18);
+      const rightKneeBend = Math.max(0.08, Math.cos(phase) * 0.68 * speedRatio + 0.18);
+      const bob = Math.abs(Math.sin(phase)) * 0.045 * speedRatio;
+
+      this.operative.bodyGroup.position.y = THREE.MathUtils.damp(this.operative.bodyGroup.position.y, bob, 16, dt);
+      this.operative.leftLeg.rotation.x = legSwing;
+      this.operative.rightLeg.rotation.x = -legSwing;
+      this.operative.leftKnee.rotation.x = leftKneeBend;
+      this.operative.rightKnee.rotation.x = rightKneeBend;
+
+      this.operative.leftArm.rotation.x = -armSwing;
+      this.operative.rightArm.rotation.x = armSwing * 0.85;
+      this.operative.leftElbow.rotation.x = THREE.MathUtils.damp(this.operative.leftElbow.rotation.x, -0.52 * speedRatio - 0.12, 12, dt);
+      this.operative.rightElbow.rotation.x = THREE.MathUtils.damp(this.operative.rightElbow.rotation.x, -0.38 * speedRatio - 0.15, 12, dt);
+
+      // Subtle forward lean & spine counter-rotation
+      this.operative.spineGroup.rotation.x = THREE.MathUtils.damp(this.operative.spineGroup.rotation.x, 0.1 * speedRatio, 10, dt);
+      this.operative.spineGroup.rotation.y = Math.sin(phase) * -0.09 * speedRatio;
+      this.operative.headGroup.rotation.x = THREE.MathUtils.damp(this.operative.headGroup.rotation.x, -0.06 * speedRatio, 10, dt);
+      this.operative.headGroup.rotation.y = THREE.MathUtils.damp(this.operative.headGroup.rotation.y, 0, 10, dt);
+    } else {
+      // Natural human idle breathing & relaxed stance
+      const breath = Math.sin(elapsed * 2.1);
+      this.operative.bodyGroup.position.y = THREE.MathUtils.damp(this.operative.bodyGroup.position.y, breath * 0.006, 8, dt);
+      this.operative.leftLeg.rotation.x = THREE.MathUtils.damp(this.operative.leftLeg.rotation.x, 0.03, 10, dt);
+      this.operative.rightLeg.rotation.x = THREE.MathUtils.damp(this.operative.rightLeg.rotation.x, -0.03, 10, dt);
+      this.operative.leftKnee.rotation.x = THREE.MathUtils.damp(this.operative.leftKnee.rotation.x, 0.04, 10, dt);
+      this.operative.rightKnee.rotation.x = THREE.MathUtils.damp(this.operative.rightKnee.rotation.x, 0.04, 10, dt);
+      this.operative.leftArm.rotation.x = THREE.MathUtils.damp(this.operative.leftArm.rotation.x, breath * 0.03, 8, dt);
+      this.operative.rightArm.rotation.x = THREE.MathUtils.damp(this.operative.rightArm.rotation.x, -breath * 0.02, 8, dt);
+      this.operative.leftElbow.rotation.x = THREE.MathUtils.damp(this.operative.leftElbow.rotation.x, -0.14, 10, dt);
+      this.operative.rightElbow.rotation.x = THREE.MathUtils.damp(this.operative.rightElbow.rotation.x, -0.22, 10, dt);
+      this.operative.spineGroup.rotation.x = THREE.MathUtils.damp(this.operative.spineGroup.rotation.x, breath * 0.015, 8, dt);
+      this.operative.spineGroup.rotation.y = THREE.MathUtils.damp(this.operative.spineGroup.rotation.y, 0, 8, dt);
+      this.operative.headGroup.rotation.x = THREE.MathUtils.damp(this.operative.headGroup.rotation.x, breath * 0.02, 8, dt);
+      this.operative.headGroup.rotation.y = THREE.MathUtils.damp(this.operative.headGroup.rotation.y, Math.sin(elapsed * 0.65) * 0.08, 6, dt);
+    }
+
+    if (this.empVisualTimer > 0) {
+      this.empVisualTimer -= dt;
+      const prog = 1 - this.empVisualTimer / 0.45;
+      const scale = 1 + prog * 9.5;
+      this.operative.empRing.scale.set(scale, scale, 1);
+      (this.operative.empRing.material as THREE.MeshBasicMaterial).opacity =
+        (1 - prog) * 0.85;
+    } else {
+      (this.operative.empRing.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+
+    // 7. Update Terminals, Lasers, Drones, Pickups, Bolts, Particles
+    for (const term of this.world.terminals) {
+      const dist = term.position.distanceTo(this.playerPos);
+      const pulse = 0.4 + Math.sin(elapsed * 3.5) * 0.15;
+      (term.rig.haloRing.material as THREE.MeshBasicMaterial).opacity =
+        dist < 4.2 ? 0.95 : pulse;
+    }
+
+    for (const laser of this.world.lasers) {
+      if (laser.disabledTimer > 0) {
+        laser.disabledTimer -= dt;
+        if (laser.disabledTimer <= 0) laser.mesh.visible = true;
+        continue;
+      }
+      const ly = laser.baseY + Math.sin(elapsed * laser.speed + laser.phase) * laser.ampY;
+      laser.mesh.position.y = ly;
+      if (
+        Math.abs(this.playerPos.z - laser.zPos) < 0.45 &&
+        Math.abs(this.playerPos.x) < laser.halfSpanX &&
+        this.playerPos.y < ly + 0.25 &&
+        this.playerPos.y + 1.65 > ly - 0.25
+      ) {
+        this.damagePlayer(18);
+      }
+    }
+
+    for (const drone of this.world.drones) {
+      drone.rig.gyroRing.rotation.z += dt * 2.5;
+      if (drone.stunTimer > 0) {
+        drone.stunTimer -= dt;
+        drone.rig.coreGroup.position.y = 0.85;
+        if (drone.stunTimer <= 0) {
+          drone.rig.stunSparkGroup.visible = false;
+          drone.rig.eyeMat.color.setHex(0xef4444);
+          drone.rig.eyeMat.emissive.setHex(0xef4444);
+        }
+        continue;
+      }
+
+      drone.rig.coreGroup.position.y = 1.45 + Math.sin(elapsed * 3 + drone.phase) * 0.18;
+      const offset = Math.sin(elapsed * (drone.speed * 0.45) + drone.phase) * drone.patrolAmp;
+      const dpos = drone.rig.root.position;
+      if (drone.patrolAxis === 'x') {
+        dpos.x = drone.homePos.x + offset;
+      } else {
+        dpos.z = drone.homePos.z + offset;
+      }
+
+      const toPlayer = _moveVec.copy(this.playerPos).sub(dpos);
+      const dist = toPlayer.length();
+      if (dist < 11.5) {
+        const lookYaw = Math.atan2(toPlayer.x, toPlayer.z);
+        drone.rig.root.rotation.y = lookYaw;
+
+        if (drone.cooldownTimer > 0) {
+          drone.cooldownTimer -= dt;
+        } else if (drone.windupTimer <= 0) {
+          // Visible windup telegraph!
+          drone.windupTimer = 0.65;
+          drone.rig.eyeMat.color.setHex(0xfbbf24);
+          drone.rig.eyeMat.emissive.setHex(0xfbbf24);
+        } else {
+          drone.windupTimer -= dt;
+          if (drone.windupTimer <= 0) {
+            drone.rig.eyeMat.color.setHex(0xef4444);
+            drone.rig.eyeMat.emissive.setHex(0xef4444);
+            drone.cooldownTimer = 1.9;
+            this.fireDroneBolt(dpos, this.playerPos);
+          }
+        }
+      } else {
+        drone.windupTimer = 0;
+        drone.rig.eyeMat.color.setHex(0xef4444);
+        drone.rig.eyeMat.emissive.setHex(0xef4444);
+      }
+
+      if (dist < 1.05 && Math.abs(this.playerPos.y - dpos.y) < 1.5) {
+        this.damagePlayer(15);
+      }
+    }
+
+    for (const bolt of this.bolts) {
+      if (!bolt.active) continue;
+      bolt.life -= dt;
+      bolt.pos.addScaledVector(bolt.vel, dt);
+      bolt.mesh.position.copy(bolt.pos);
+      if (
+        bolt.pos.distanceTo(
+          _tempPos(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z)
+        ) < 0.72
+      ) {
+        bolt.active = false;
+        bolt.mesh.visible = false;
+        this.damagePlayer(14);
+        continue;
+      }
+      if (bolt.life <= 0) {
+        bolt.active = false;
+        bolt.mesh.visible = false;
+      }
+    }
+
+    for (const pk of this.world.pickups) {
+      if (pk.collected) continue;
+      pk.rig.crystal.rotation.y += dt * 2.2;
+      pk.rig.ring.rotation.x += dt * 1.6;
+      if (pk.position.distanceTo(this.playerPos) < 1.45) {
+        pk.collected = true;
+        pk.rig.root.visible = false;
+        audio.playPickup();
+        if (pk.kind === 'emp') {
+          this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + 40);
+          this.setStatus('+40% Energi EMP & +75 Skor!');
+        } else {
+          this.hp = Math.min(this.maxHp, this.hp + 25);
+          this.setStatus('+25 Integritas Shield & +75 Skor!');
+        }
+        this.score += 75;
+        this.spawnBurst(pk.position, pk.kind === 'emp' ? 0x38bdf8 : 0x22c55e, 10);
+      }
+    }
+
+    for (const p of this.particles) {
+      if (!p.active) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+      p.vel.y -= 14 * dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - p.life / p.maxLife;
+    }
+
+    // 8. Smooth Damped Third-Person Camera + Key Light Tracking
+    const horizDist = Math.cos(this.camPitch) * this.camDist;
+    const vertDist = Math.sin(this.camPitch) * this.camDist;
+    _camDesired.set(
+      this.playerPos.x + Math.sin(this.camYaw) * horizDist,
+      this.playerPos.y + 1.8 + vertDist,
+      this.playerPos.z + Math.cos(this.camYaw) * horizDist
+    );
+
+    this.camPosSmooth.x = THREE.MathUtils.damp(this.camPosSmooth.x, _camDesired.x, 9, dt);
+    this.camPosSmooth.y = THREE.MathUtils.damp(this.camPosSmooth.y, _camDesired.y, 9, dt);
+    this.camPosSmooth.z = THREE.MathUtils.damp(this.camPosSmooth.z, _camDesired.z, 9, dt);
+
+    const shakeX = (Math.random() - 0.5) * this.shakeIntensity;
+    const shakeY = (Math.random() - 0.5) * this.shakeIntensity;
+    this.camera.position.set(
+      this.camPosSmooth.x + shakeX,
+      this.camPosSmooth.y + shakeY,
+      this.camPosSmooth.z
+    );
+    _camLookTarget.set(this.playerPos.x, this.playerPos.y + 1.35, this.playerPos.z);
+    this.camera.lookAt(_camLookTarget);
+
+    // Follow player with directional shadow frustum
+    this.keyLight.position.set(this.playerPos.x + 14, 26, this.playerPos.z + 14);
+    this.keyLight.target.position.copy(this.playerPos);
+  }
+
+  private fireDroneBolt(fromPos: THREE.Vector3, targetPos: THREE.Vector3) {
+    for (const b of this.bolts) {
+      if (!b.active) {
+        b.active = true;
+        b.life = 2.4;
+        b.pos.set(fromPos.x, fromPos.y + 1.4, fromPos.z);
+        b.vel
+          .set(targetPos.x - fromPos.x, targetPos.y + 0.9 - (fromPos.y + 1.4), targetPos.z - fromPos.z)
+          .normalize()
+          .multiplyScalar(11.5);
+        b.mesh.position.copy(b.pos);
+        b.mesh.visible = true;
+        break;
+      }
+    }
+  }
+
+  private pushHud(force: boolean) {
+    if (!force && this.phase === 'title') return;
+    this.lastHudPush = performance.now();
+
+    let nearbyNodeLevel: number | null = null;
+    let nearbyGateBlocked = false;
+
+    if (this.world) {
+      for (const t of this.world.terminals) {
+        if (t.position.distanceTo(this.playerPos) < 4.2) {
+          nearbyNodeLevel = t.level;
+          break;
+        }
+      }
+      for (const g of this.world.gates) {
+        if (!this.clearedLevels.has(g.levelRequired) && Math.abs(g.zPos - this.playerPos.z) < 2.5) {
+          nearbyGateBlocked = true;
+          break;
+        }
+      }
+    }
+
+    this.onHudUpdate({
+      phase: this.phase,
+      hp: Math.round(this.hp),
+      maxHp: this.maxHp,
+      empCharge: Math.round(this.empCharge),
+      maxEmpCharge: this.maxEmpCharge,
+      dashCooldown: this.dashCooldown,
+      score: this.score,
+      currentSector: this.currentSector,
+      activeLevel: this.activeLevel,
+      highestUnlockedLevel: this.highestUnlockedLevel,
+      clearedLevels: Array.from(this.clearedLevels),
+      nearbyNodeLevel,
+      nearbyGateBlocked,
+      statusMessage: this.statusMessage,
+      muted: audio.isMuted(),
+    });
+  }
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('wheel', this.handleWheel);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    if (this.world) this.world.dispose();
+    if (this.textures) this.textures.dispose();
+    this.renderer.dispose();
+    if (dom.parentNode === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}
+
+const _tempVec = new THREE.Vector3();
+function _tempPos(x: number, y: number, z: number): THREE.Vector3 {
+  return _tempVec.set(x, y, z);
+}

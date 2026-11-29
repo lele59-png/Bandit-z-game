@@ -1,0 +1,6 @@
+{
+  "name": "Bandit Protocol: OverTheWire 3D",
+  "description": "Game 3D Action-Adventure infiltrasi siber berbasis OverTheWire Bandit (Level 0 hingga tamat) dengan mekanisme terminal laptop Linux interaktif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
