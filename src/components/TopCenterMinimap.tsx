@@ -39,7 +39,7 @@ export const TopCenterMinimap: React.FC<TopCenterMinimapProps> = ({
     ctx.fillRect(0, 0, cssW, cssH);
 
     // Tactical radar range (centered on player; -Z is UP on screen)
-    const viewSpanZ = expanded ? 104 : 58;
+    const viewSpanZ = expanded ? 148 : 82;
     const scale = cssH / viewSpanZ;
     const cx = cssW * 0.5;
     const cy = cssH * 0.54;

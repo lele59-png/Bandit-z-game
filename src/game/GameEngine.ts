@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { audio } from './audio';
 import { BANDIT_LEVELS, SECTORS, getSectorForLevel } from './banditLevels';
 import { OperativeRig, createOperativeModel } from './models';
@@ -61,11 +65,14 @@ interface RemotePlayerActor {
 export class GameEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private keyLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private rimLight: THREE.DirectionalLight;
+  private playerFillLight: THREE.PointLight;
   private isSoftwareGl: boolean;
   private frameId = 0;
   private disposed = false;
@@ -80,6 +87,10 @@ export class GameEngine {
 
   private particles: ParticleSlot[] = [];
   private bolts: DroneBolt[] = [];
+  private dustPoints!: THREE.Points;
+  private dustGeo!: THREE.BufferGeometry;
+  private dustMat!: THREE.PointsMaterial;
+  private dustPositions!: Float32Array;
 
   // Simulation state
   private clock = new THREE.Clock();
@@ -103,6 +114,8 @@ export class GameEngine {
   private hitFlashTimer = 0;
   private hitstopTimer = 0;
   private empVisualTimer = 0;
+  private attackCooldown = 0;
+  private meleeAnimTimer = 0;
 
   private hp = 100;
   private maxHp = 100;
@@ -127,6 +140,7 @@ export class GameEngine {
   private dashJustPressed = false;
   private empJustPressed = false;
   private interactJustPressed = false;
+  private attackJustPressed = false;
   private controlSettings: ControlSettings = { ...DEFAULT_CONTROL_SETTINGS };
   private lastGyroAlpha: number | null = null;
   private lastGyroBeta: number | null = null;
@@ -204,18 +218,19 @@ export class GameEngine {
       55,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
-      340
+      460
     );
 
-    // 5. Balanced 3-Point Studio Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0f172a, 0.72);
+    // 5. Balanced 3-Point Studio Lighting Rig + Dynamic Tactical Fill Light
+    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0b1120, 0.78);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff4e0, 1.85);
+    this.keyLight = new THREE.DirectionalLight(0xfff4e0, 1.95);
     this.keyLight.position.set(18, 28, 16);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.width = 1024;
-    this.keyLight.shadow.mapSize.height = 1024;
+    const shadowSize = this.isSoftwareGl ? 1024 : 2048;
+    this.keyLight.shadow.mapSize.width = shadowSize;
+    this.keyLight.shadow.mapSize.height = shadowSize;
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 90;
     const d = 24;
@@ -223,14 +238,53 @@ export class GameEngine {
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.bias = -0.0004;
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 1.05);
     this.rimLight.position.set(-16, 12, -24);
     this.scene.add(this.rimLight);
+
+    this.playerFillLight = new THREE.PointLight(0xbae6fd, 1.5, 13, 2);
+    this.playerFillLight.position.set(0, 2.2, 8.5);
+    this.scene.add(this.playerFillLight);
+
+    // Subtle Atmospheric Floating Data / Dust Motes
+    const dustCount = 180;
+    this.dustPositions = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      this.dustPositions[i * 3] = (Math.random() - 0.5) * 34;
+      this.dustPositions[i * 3 + 1] = 0.3 + Math.random() * 8.5;
+      this.dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 44;
+    }
+    this.dustGeo = new THREE.BufferGeometry();
+    this.dustGeo.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3));
+    this.dustMat = new THREE.PointsMaterial({
+      color: 0xbae6fd,
+      size: 0.075,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.dustPoints = new THREE.Points(this.dustGeo, this.dustMat);
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
+
+    // GPU Post-Processing Pipeline (Bloom for LEDs/lasers + ACES OutputPass; skipped on software WebGL)
+    if (!this.isSoftwareGl) {
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.composer.setSize(w, h);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.42, 0.88);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
 
     // 6. Initialize Particle & Bolt Pools
     const partGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
@@ -297,6 +351,8 @@ export class GameEngine {
 
     this.scene.background = new THREE.Color(sector.fogColor);
     this.scene.fog = new THREE.FogExp2(sector.fogColor, 0.012);
+    this.playerFillLight.color.setHex(sector.accentColor).lerp(new THREE.Color(0xe0f2fe), 0.65);
+    this.dustMat.color.setHex(sector.accentColor).lerp(new THREE.Color(0xffffff), 0.55);
 
     this.textures = createProceduralTextures(this.renderer, sector.ambientHex);
     this.world = buildSectorWorld(
@@ -526,6 +582,11 @@ export class GameEngine {
     if (this.phase === 'playing') this.interactJustPressed = true;
   }
 
+  public triggerMeleeAttack() {
+    audio.unlock();
+    if (this.phase === 'playing') this.attackJustPressed = true;
+  }
+
   private setStatus(msg: string) {
     this.statusMessage = msg;
     this.statusTimer = 4.2;
@@ -570,6 +631,7 @@ export class GameEngine {
     if (this.world) {
       let stunned = 0;
       for (const drone of this.world.drones) {
+        if (drone.destroyed) continue;
         if (drone.rig.root.position.distanceTo(this.playerPos) < 8.0) {
           drone.stunTimer = 5.0;
           drone.windupTimer = 0;
@@ -850,12 +912,18 @@ export class GameEngine {
     if (this.disposed) return;
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
+    const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
-    );
+    this.renderer.setPixelRatio(pr);
+    if (this.composer) {
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(w, h);
+    }
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
@@ -879,6 +947,9 @@ export class GameEngine {
     }
     if (e.code === 'KeyE' && !this.heldKeys.has('KeyE')) {
       this.interactJustPressed = true;
+    }
+    if ((e.code === 'KeyQ' || e.code === 'KeyJ') && !this.heldKeys.has(e.code)) {
+      this.attackJustPressed = true;
     }
     if (e.code === 'Tab') {
       e.preventDefault();
@@ -1055,7 +1126,35 @@ export class GameEngine {
 
     this.updateRemotePlayers(dt, elapsed);
 
-    this.renderer.render(this.scene, this.camera);
+    // Update atmospheric floating dust motes smoothly around the player
+    const count = this.dustPositions.length / 3;
+    for (let i = 0; i < count; i++) {
+      const idx = i * 3;
+      this.dustPositions[idx + 1] += dt * (0.14 + (i % 5) * 0.03);
+      this.dustPositions[idx] += Math.sin(elapsed * 0.6 + i) * dt * 0.12;
+      if (this.dustPositions[idx + 1] > 9.0) {
+        this.dustPositions[idx + 1] = 0.25;
+      }
+      // Keep dust volume centered around player Z so corridor always has atmospheric depth
+      if (this.dustPositions[idx + 2] - this.playerPos.z > 22) {
+        this.dustPositions[idx + 2] -= 44;
+      } else if (this.dustPositions[idx + 2] - this.playerPos.z < -22) {
+        this.dustPositions[idx + 2] += 44;
+      }
+    }
+    (this.dustGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+    this.playerFillLight.position.set(
+      this.playerPos.x,
+      this.playerPos.y + 1.9,
+      this.playerPos.z + 0.6
+    );
+
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     const now = performance.now();
     if (now - this.lastHudPush > 90) {
@@ -1206,6 +1305,7 @@ export class GameEngine {
     }
     this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + dt * 9);
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer -= dt;
@@ -1236,6 +1336,13 @@ export class GameEngine {
     if (this.empJustPressed) {
       this.empJustPressed = false;
       this.triggerEmp();
+    }
+
+    if (this.attackJustPressed) {
+      this.attackJustPressed = false;
+      if (this.attackCooldown <= 0) {
+        this.performMeleeAttack();
+      }
     }
 
     if (this.interactJustPressed) {
@@ -1463,6 +1570,23 @@ export class GameEngine {
       this.operative.headGroup.rotation.y = THREE.MathUtils.damp(this.operative.headGroup.rotation.y, Math.sin(elapsed * 0.65) * 0.08, 6, dt);
     }
 
+    if (this.meleeAnimTimer > 0) {
+      this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
+      const prog = 1 - this.meleeAnimTimer / 0.26;
+      const swing = Math.sin(prog * Math.PI);
+      this.operative.rightArm.rotation.x = -1.45 * swing;
+      this.operative.rightArm.rotation.z = -0.35 * swing;
+      this.operative.rightElbow.rotation.x = -0.35 * swing;
+      this.operative.spineGroup.rotation.y = 0.48 * swing;
+      this.operative.meleeArc.rotation.z = -Math.PI / 2 + (prog - 0.5) * 1.4;
+      this.operative.meleeArc.scale.setScalar(0.9 + prog * 0.35);
+      (this.operative.meleeArc.material as THREE.MeshBasicMaterial).opacity =
+        Math.sin(prog * Math.PI) * 0.92;
+    } else {
+      this.operative.rightArm.rotation.z = THREE.MathUtils.damp(this.operative.rightArm.rotation.z, 0, 12, dt);
+      (this.operative.meleeArc.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+
     if (this.empVisualTimer > 0) {
       this.empVisualTimer -= dt;
       const prog = 1 - this.empVisualTimer / 0.45;
@@ -1501,7 +1625,34 @@ export class GameEngine {
     }
 
     for (const drone of this.world.drones) {
+      if (drone.destroyed) continue;
       drone.rig.gyroRing.rotation.z += dt * 2.5;
+      const rotorSpeed = drone.stunTimer > 0 ? 1.5 : 22.0;
+      drone.rig.rotorLeft.rotation.y += dt * rotorSpeed;
+      drone.rig.rotorRight.rotation.y -= dt * rotorSpeed;
+
+      // Decay melee knockback velocity cleanly
+      if (drone.knockbackVel.lengthSq() > 0.001) {
+        drone.homePos.addScaledVector(drone.knockbackVel, dt);
+        drone.homePos.x = THREE.MathUtils.clamp(
+          drone.homePos.x,
+          -this.world.maxHalfWidth,
+          this.world.maxHalfWidth
+        );
+        drone.knockbackVel.multiplyScalar(Math.exp(-8 * dt));
+      }
+
+      if (drone.hitFlashTimer > 0) {
+        drone.hitFlashTimer -= dt;
+        if (drone.hitFlashTimer <= 0) {
+          drone.rig.eyeMat.emissive.setHex(drone.stunTimer > 0 ? 0x38bdf8 : 0xef4444);
+        }
+      }
+
+      if (drone.rig.hpBarGroup.visible) {
+        drone.rig.hpBarGroup.lookAt(this.camera.position);
+      }
+
       if (drone.stunTimer > 0) {
         drone.stunTimer -= dt;
         drone.rig.coreGroup.position.y = 0.85;
@@ -1518,7 +1669,9 @@ export class GameEngine {
       const dpos = drone.rig.root.position;
       if (drone.patrolAxis === 'x') {
         dpos.x = drone.homePos.x + offset;
+        dpos.z = drone.homePos.z;
       } else {
+        dpos.x = drone.homePos.x;
         dpos.z = drone.homePos.z + offset;
       }
 
@@ -1655,6 +1808,87 @@ export class GameEngine {
     }
   }
 
+  private performMeleeAttack() {
+    this.attackCooldown = 0.42;
+    this.meleeAnimTimer = 0.26;
+    if (!this.world) {
+      audio.playMeleeSwing();
+      return;
+    }
+
+    // Strictly target ONE closest active Sentinel Drone within close-range (3.8m)
+    let bestDrone: (typeof this.world.drones)[number] | null = null;
+    let bestScore = Infinity;
+    const faceX = Math.sin(this.playerYaw);
+    const faceZ = Math.cos(this.playerYaw);
+
+    for (const drone of this.world.drones) {
+      if (drone.destroyed) continue;
+      const dpos = drone.rig.root.position;
+      const dx = dpos.x - this.playerPos.x;
+      const dz = dpos.z - this.playerPos.z;
+      const horizDist = Math.hypot(dx, dz);
+      const vertDist = Math.abs(this.playerPos.y - dpos.y);
+      if (horizDist <= 3.8 && vertDist <= 2.4) {
+        const dot = horizDist > 0.01 ? (dx * faceX + dz * faceZ) / horizDist : 1;
+        // Prefer enemy in front, fallback to closest 360deg within close range
+        const weightedDist = horizDist - dot * 0.85;
+        if (weightedDist < bestScore) {
+          bestScore = weightedDist;
+          bestDrone = drone;
+        }
+      }
+    }
+
+    if (!bestDrone) {
+      audio.playMeleeSwing();
+      return;
+    }
+
+    // Snap operative aim toward the single target
+    const targetPos = bestDrone.rig.root.position;
+    const dx = targetPos.x - this.playerPos.x;
+    const dz = targetPos.z - this.playerPos.z;
+    if (dx * dx + dz * dz > 0.001) {
+      this.playerYaw = Math.atan2(dx, dz);
+      this.operative.root.rotation.y = this.playerYaw;
+    }
+
+    const damage = bestDrone.stunTimer > 0 ? 100 : 55;
+    bestDrone.hp = Math.max(0, bestDrone.hp - damage);
+    bestDrone.windupTimer = 0;
+    bestDrone.cooldownTimer = 1.0;
+    bestDrone.hitFlashTimer = 0.16;
+    bestDrone.rig.eyeMat.emissive.setHex(0xffffff);
+
+    // Apply single-target knockback away from operative
+    const kbLen = Math.hypot(dx, dz) || 1;
+    bestDrone.knockbackVel.set((dx / kbLen) * 11, 0, (dz / kbLen) * 11);
+
+    this.hitstopTimer = 0.035;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.2);
+    audio.playMeleeHit();
+
+    const hitOrigin = _tempPos(targetPos.x, targetPos.y + 1.35, targetPos.z).clone();
+
+    if (bestDrone.hp <= 0) {
+      bestDrone.destroyed = true;
+      bestDrone.rig.root.visible = false;
+      this.score += 120;
+      this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + 15);
+      this.spawnBurst(hitOrigin, 0x34d399, 16);
+      this.spawnBurst(hitOrigin, 0xfbbf24, 10);
+      this.setStatus('Sentinel Drone dihancurkan dengan serangan jarak dekat! (+120 Skor)');
+    } else {
+      bestDrone.rig.hpBarGroup.visible = true;
+      const ratio = Math.max(0.05, bestDrone.hp / bestDrone.maxHp);
+      bestDrone.rig.hpFill.scale.x = ratio;
+      bestDrone.rig.hpFill.position.x = -0.42 * (1 - ratio);
+      this.spawnBurst(hitOrigin, 0xfbbf24, 10);
+      this.setStatus(`Serangan Jarak Dekat kena! HP Drone: ${bestDrone.hp}%`);
+    }
+  }
+
   private pushHud(force: boolean) {
     if (!force && this.phase === 'title') return;
     this.lastHudPush = performance.now();
@@ -1684,6 +1918,7 @@ export class GameEngine {
       empCharge: Math.round(this.empCharge),
       maxEmpCharge: this.maxEmpCharge,
       dashCooldown: this.dashCooldown,
+      attackCooldown: this.attackCooldown,
       score: this.score,
       currentSector: this.currentSector,
       activeLevel: this.activeLevel,
@@ -1713,11 +1948,13 @@ export class GameEngine {
               halfWidth: g.halfWidth,
               open: this.clearedLevels.has(g.levelRequired),
             })),
-            drones: this.world.drones.map((d) => ({
-              x: d.rig.root.position.x,
-              z: d.rig.root.position.z,
-              stunned: d.stunTimer > 0,
-            })),
+            drones: this.world.drones
+              .filter((d) => !d.destroyed)
+              .map((d) => ({
+                x: d.rig.root.position.x,
+                z: d.rig.root.position.z,
+                stunned: d.stunTimer > 0,
+              })),
             lasers: this.world.lasers.map((l) => ({
               z: l.zPos,
               halfSpanX: l.halfSpanX,
@@ -1767,6 +2004,9 @@ export class GameEngine {
     this.disposeAllRemoteActors();
     if (this.world) this.world.dispose();
     if (this.textures) this.textures.dispose();
+    this.dustGeo.dispose();
+    this.dustMat.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);

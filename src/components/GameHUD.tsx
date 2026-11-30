@@ -14,6 +14,7 @@ import {
   Pause,
   Settings,
   Shield,
+  Swords,
   Terminal,
   Volume2,
   VolumeX,
@@ -50,6 +51,7 @@ interface GameHUDProps {
   onDash: () => void;
   onEmp: () => void;
   onInteract: () => void;
+  onAttack: () => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -72,6 +74,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onDash,
   onEmp,
   onInteract,
+  onAttack,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [showControls, setShowControls] = useState(true);
@@ -121,6 +124,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const layoutA = resolveHudButtonLayout('KeyA', controlSettings, hudSize.w, hudSize.h);
   const layoutS = resolveHudButtonLayout('KeyS', controlSettings, hudSize.w, hudSize.h);
   const layoutD = resolveHudButtonLayout('KeyD', controlSettings, hudSize.w, hudSize.h);
+  const layoutAttack = resolveHudButtonLayout('attack', controlSettings, hudSize.w, hudSize.h);
   const layoutEmp = resolveHudButtonLayout('emp', controlSettings, hudSize.w, hudSize.h);
   const layoutHack = resolveHudButtonLayout('hack', controlSettings, hudSize.w, hudSize.h);
   const layoutDash = resolveHudButtonLayout('dash', controlSettings, hudSize.w, hudSize.h);
@@ -422,6 +426,37 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onAttack();
+            }}
+            style={{
+              left: `${layoutAttack.xPct}%`,
+              top: `${layoutAttack.yPct}%`,
+              width: layoutAttack.sizePx,
+              height: layoutAttack.sizePx,
+              transform: 'translate(-50%, -50%)',
+              fontSize: Math.max(8, Math.round(layoutAttack.sizePx * 0.18)),
+            }}
+            className={`pointer-events-auto absolute rounded-2xl border font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors ${
+              hud.attackCooldown <= 0
+                ? 'border-rose-500/80 bg-rose-950/88 hover:bg-rose-900 active:bg-rose-400 active:text-slate-950 text-rose-200'
+                : 'border-slate-700 bg-slate-900/70 text-slate-500'
+            }`}
+            title="Serangan Jarak Dekat - 1 Musuh Terdekat (Q)"
+          >
+            <Swords
+              style={{
+                width: Math.max(14, Math.round(layoutAttack.sizePx * 0.34)),
+                height: Math.max(14, Math.round(layoutAttack.sizePx * 0.34)),
+              }}
+            />
+            <span className="leading-none">SERANG</span>
+          </button>
 
           <button
             type="button"

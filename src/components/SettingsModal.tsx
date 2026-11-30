@@ -12,6 +12,7 @@ import {
   Move,
   RotateCcw,
   Sliders,
+  Swords,
   Terminal,
   Wind,
   X,
@@ -199,6 +200,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (id === 'KeyA') return <ArrowLeft style={style} />;
     if (id === 'KeyS') return <ArrowDown style={style} />;
     if (id === 'KeyD') return <ArrowRight style={style} />;
+    if (id === 'attack') return <Swords style={style} />;
     if (id === 'emp') return <Zap style={style} />;
     if (id === 'hack') return <Terminal style={style} />;
     if (id === 'dash') return <Wind style={style} />;
@@ -570,7 +572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="font-mono text-[11px] font-bold text-emerald-400">
                   PILIH TOMBOL UNTUK DIATUR
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   {HUD_BUTTON_IDS.map((id) => {
                     const active = selectedBtn === id;
                     const shortName =

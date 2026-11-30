@@ -7,6 +7,7 @@ import {
   Check,
   Move,
   RotateCcw,
+  Swords,
   Terminal,
   Wind,
   Zap,
@@ -177,6 +178,7 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
     if (id === 'KeyA') return <ArrowLeft style={style} />;
     if (id === 'KeyS') return <ArrowDown style={style} />;
     if (id === 'KeyD') return <ArrowRight style={style} />;
+    if (id === 'attack') return <Swords style={style} />;
     if (id === 'emp') return <Zap style={style} />;
     if (id === 'hack') return <Terminal style={style} />;
     if (id === 'dash') return <Wind style={style} />;

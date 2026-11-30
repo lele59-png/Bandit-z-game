@@ -5,6 +5,7 @@ export const HUD_BUTTON_IDS: HudButtonId[] = [
   'KeyA',
   'KeyS',
   'KeyD',
+  'attack',
   'emp',
   'hack',
   'dash',
@@ -19,6 +20,7 @@ export const HUD_BUTTON_META: Record<
   KeyA: { label: 'KIRI (A)', title: 'Kiri (A)', group: 'move' },
   KeyS: { label: 'MUNDUR (S)', title: 'Mundur (S)', group: 'move' },
   KeyD: { label: 'KANAN (D)', title: 'Kanan (D)', group: 'move' },
+  attack: { label: 'SERANG', title: 'Serangan Jarak Dekat (Q)', group: 'action' },
   emp: { label: 'EMP', title: 'Pulsa EMP (F)', group: 'action' },
   hack: { label: 'HACK', title: 'Buka Terminal (E)', group: 'action' },
   dash: { label: 'DASH', title: 'Tactical Dash (Shift)', group: 'action' },
@@ -76,9 +78,11 @@ export function getDefaultButtonPosition(
   const minRightMarginPct = ((movePx * 0.5 + 12) / safeW) * 100;
   const rightColX = Math.min(100 - minRightMarginPct, 93);
   const leftColX = Math.max(54, rightColX - stepX);
+  const farColX = Math.max(46, leftColX - stepX);
   const botRowY = Math.min(100 - minBotMarginPct, 87);
   const topRowY = Math.max(20, botRowY - stepY);
 
+  if (id === 'attack') return { xPct: clampPct(farColX), yPct: clampPct(botRowY) };
   if (id === 'emp') return { xPct: clampPct(leftColX), yPct: clampPct(topRowY) };
   if (id === 'hack') return { xPct: clampPct(rightColX), yPct: clampPct(topRowY) };
   if (id === 'dash') return { xPct: clampPct(leftColX), yPct: clampPct(botRowY) };

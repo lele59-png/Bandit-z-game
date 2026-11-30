@@ -89,6 +89,7 @@ export interface HudSnapshot {
   empCharge: number;
   maxEmpCharge: number;
   dashCooldown: number;
+  attackCooldown: number;
   score: number;
   currentSector: number;
   activeLevel: number;
@@ -162,7 +163,8 @@ export type HudButtonId =
   | 'emp'
   | 'hack'
   | 'dash'
-  | 'jump';
+  | 'jump'
+  | 'attack';
 
 export interface HudButtonLayout {
   xPct: number;

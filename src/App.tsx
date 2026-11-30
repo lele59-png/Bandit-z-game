@@ -187,6 +187,7 @@ export default function App() {
     empCharge: 100,
     maxEmpCharge: 100,
     dashCooldown: 0,
+    attackCooldown: 0,
     score: initialSave.current.score,
     currentSector: 1,
     activeLevel: initialSave.current.highestUnlockedLevel,
@@ -450,6 +451,10 @@ export default function App() {
     engineRef.current?.triggerInteract();
   }, []);
 
+  const handleAttack = useCallback(() => {
+    engineRef.current?.triggerMeleeAttack();
+  }, []);
+
   const handleOpenMultiplayer = useCallback(() => {
     setMpError(null);
     setMultiplayerOpen(true);
@@ -554,6 +559,7 @@ export default function App() {
             onDash={handleDash}
             onEmp={handleEmp}
             onInteract={handleInteract}
+            onAttack={handleAttack}
           />
         )}
 
