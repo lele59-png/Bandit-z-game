@@ -157,6 +157,7 @@ export interface NetworkInfo {
 }
 
 export type MovementControlMode = 'dpad' | 'joystick';
+export type CameraMode = 'third_person' | 'first_person';
 
 export type HudButtonId =
   | 'KeyW'
@@ -178,6 +179,7 @@ export interface HudButtonLayout {
 
 export interface ControlSettings {
   movementMode: MovementControlMode;
+  cameraMode: CameraMode;
   buttonScale: number;
   lookSensitivity: number;
   gyroEnabled: boolean;
@@ -188,6 +190,7 @@ export interface ControlSettings {
 
 export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
   movementMode: 'dpad',
+  cameraMode: 'third_person',
   buttonScale: 1.0,
   lookSensitivity: 1.0,
   gyroEnabled: false,

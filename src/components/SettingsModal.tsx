@@ -19,6 +19,7 @@ import {
   Sparkles,
   Swords,
   Terminal,
+  Video,
   Wind,
   X,
   Zap,
@@ -36,6 +37,7 @@ import {
   resolveHudButtonLayout,
 } from '../game/hudLayout';
 import {
+  CameraMode,
   ControlSettings,
   DEFAULT_CONTROL_SETTINGS,
   DEFAULT_GRAPHICS_SETTINGS,
@@ -643,6 +645,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Left Column: Movement Mode + Button Size + Touch/Mouse Sensitivity */}
             <div className="space-y-4">
+              {/* Camera Mode: Third-Person (Steady) vs First-Person (Player Eyes) */}
+              <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-emerald-400">
+                    <Video className="w-4 h-4" /> MODE KAMERA [V]
+                  </span>
+                  <span className="font-mono text-[10px] font-bold uppercase text-cyan-300">
+                    {settings.cameraMode === 'first_person' ? 'Mata Player (FPS)' : 'Kamera Luar (TPS)'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...settings, cameraMode: 'third_person' as CameraMode })}
+                    className={`rounded-lg border px-3 py-2 text-left cursor-pointer transition-colors ${
+                      settings.cameraMode === 'third_person'
+                        ? 'border-cyan-400 bg-cyan-950/70 text-cyan-200'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Kamera Luar</div>
+                    <div className="text-[10px] text-slate-400">Diam saat jalan, geser untuk putar</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...settings, cameraMode: 'first_person' as CameraMode })}
+                    className={`rounded-lg border px-3 py-2 text-left cursor-pointer transition-colors ${
+                      settings.cameraMode === 'first_person'
+                        ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Mata Player</div>
+                    <div className="text-[10px] text-slate-400">Pandangan langsung (FPS)</div>
+                  </button>
+                </div>
+              </div>
+
               {/* Movement Control Mode: D-Pad vs 360° Analog Joystick */}
               <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">

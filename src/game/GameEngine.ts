@@ -391,6 +391,14 @@ export class GameEngine {
     this.playerYaw = Math.PI;
     this.operative.root.position.copy(this.playerPos);
 
+    const hDist = Math.cos(this.camPitch) * this.camDist;
+    const vDist = Math.sin(this.camPitch) * this.camDist;
+    this.camPosSmooth.set(
+      this.playerPos.x + Math.sin(this.camYaw) * hDist,
+      this.playerPos.y + 1.8 + vDist,
+      this.playerPos.z + Math.cos(this.camYaw) * hDist
+    );
+
     // Clear active bolts
     this.bolts.forEach((b) => {
       b.active = false;
@@ -430,6 +438,7 @@ export class GameEngine {
       this.heldKeys.clear();
       this.virtualAnalog.x = 0;
       this.virtualAnalog.z = 0;
+      if (this.operative) this.operative.root.visible = true;
       this.pushHud(true);
     }
   }
@@ -450,6 +459,7 @@ export class GameEngine {
     this.heldKeys.clear();
     this.virtualAnalog.x = 0;
     this.virtualAnalog.z = 0;
+    if (this.operative) this.operative.root.visible = true;
     audio.playTerminalOpen();
     this.onOpenTerminal(level);
     this.pushHud(true);
@@ -541,6 +551,7 @@ export class GameEngine {
   public returnToTitle() {
     this.phase = 'title';
     this.heldKeys.clear();
+    if (this.operative) this.operative.root.visible = true;
     this.pushHud(true);
   }
 
@@ -997,7 +1008,31 @@ export class GameEngine {
   };
 
   public updateControlSettings(next: ControlSettings) {
+    const prevCameraMode = this.controlSettings.cameraMode;
     this.controlSettings = { ...next };
+
+    if (prevCameraMode !== next.cameraMode) {
+      if (next.cameraMode === 'first_person') {
+        this.camPitch = THREE.MathUtils.clamp(
+          this.camPitch > 0.25 ? 0.04 : this.camPitch,
+          -1.15,
+          1.15
+        );
+        if (this.operative && this.phase === 'playing') {
+          this.operative.root.visible = false;
+        }
+      } else {
+        this.camPitch = THREE.MathUtils.clamp(
+          this.camPitch < 0.16 ? 0.42 : this.camPitch,
+          0.16,
+          1.05
+        );
+        if (this.operative) {
+          this.operative.root.visible = true;
+        }
+      }
+    }
+
     if (next.gyroEnabled && !this.gyroBound) {
       this.lastGyroAlpha = null;
       this.lastGyroBeta = null;
@@ -1128,7 +1163,7 @@ export class GameEngine {
 
   public recenterGyroCamera() {
     this.camYaw = 0;
-    this.camPitch = 0.42;
+    this.camPitch = this.controlSettings.cameraMode === 'first_person' ? 0 : 0.42;
     this.lastGyroAlpha = null;
     this.lastGyroBeta = null;
     this.lastGyroGamma = null;
@@ -1187,11 +1222,12 @@ export class GameEngine {
 
     const sens = this.controlSettings.gyroSensitivity;
     const invertSign = this.controlSettings.gyroInvertY ? -1 : 1;
+    const isFirstPerson = this.controlSettings.cameraMode === 'first_person';
     this.camYaw += yawRaw * 0.018 * sens;
     this.camPitch = THREE.MathUtils.clamp(
       this.camPitch + pitchRaw * 0.014 * sens * invertSign,
-      0.16,
-      1.05
+      isFirstPerson ? -1.15 : 0.16,
+      isFirstPerson ? 1.15 : 1.05
     );
   };
 
@@ -1214,11 +1250,12 @@ export class GameEngine {
     const dx = isRotatedLandscape ? rawDy : rawDx;
     const dy = isRotatedLandscape ? -rawDx : rawDy;
     const sens = this.controlSettings.lookSensitivity;
+    const isFirstPerson = this.controlSettings.cameraMode === 'first_person';
     this.camYaw -= dx * 0.0055 * sens;
     this.camPitch = THREE.MathUtils.clamp(
       this.camPitch + dy * 0.0045 * sens,
-      0.16,
-      1.05
+      isFirstPerson ? -1.15 : 0.16,
+      isFirstPerson ? 1.15 : 1.05
     );
   };
 
@@ -1227,7 +1264,7 @@ export class GameEngine {
   };
 
   private handleWheel = (e: WheelEvent) => {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.controlSettings.cameraMode === 'first_person') return;
     this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.006, 5.5, 16);
   };
 
@@ -1346,6 +1383,9 @@ export class GameEngine {
   }
 
   private updateAmbientScene(dt: number, elapsed: number) {
+    if (this.operative) {
+      this.operative.root.visible = true;
+    }
     if (this.phase === 'title') {
       // Atmospheric live-world camera pan on Title Screen
       const panAngle = elapsed * 0.18;
@@ -1538,8 +1578,19 @@ export class GameEngine {
     const rawMag = _moveVec.length();
     const isMoving = rawMag > 0.04;
     const moveStrength = Math.min(1, rawMag);
+    const isFirstPerson = this.controlSettings.cameraMode === 'first_person';
     if (isMoving) {
       _moveVec.divideScalar(rawMag);
+    }
+
+    if (isFirstPerson) {
+      // Align operative facing with first-person camera direction
+      const lookYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+      let diff = lookYaw - this.playerYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.playerYaw += diff * (1 - Math.exp(-22 * dt));
+    } else if (isMoving) {
       const targetYaw = Math.atan2(_moveVec.x, _moveVec.z);
       // Shortest-angle lerp
       let diff = targetYaw - this.playerYaw;
@@ -1552,8 +1603,10 @@ export class GameEngine {
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       const dashSpeed = 19.5;
-      this.playerVel.x = Math.sin(this.playerYaw) * dashSpeed;
-      this.playerVel.z = Math.cos(this.playerYaw) * dashSpeed;
+      const dashX = isFirstPerson && isMoving ? _moveVec.x : Math.sin(this.playerYaw);
+      const dashZ = isFirstPerson && isMoving ? _moveVec.z : Math.cos(this.playerYaw);
+      this.playerVel.x = dashX * dashSpeed;
+      this.playerVel.z = dashZ * dashSpeed;
     } else if (isMoving) {
       const targetSpeed = baseSpeed * moveStrength;
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _moveVec.x * targetSpeed, 14, dt);
@@ -1929,28 +1982,41 @@ export class GameEngine {
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - p.life / p.maxLife;
     }
 
-    // 8. Smooth Damped Third-Person Camera + Key Light Tracking
-    const horizDist = Math.cos(this.camPitch) * this.camDist;
-    const vertDist = Math.sin(this.camPitch) * this.camDist;
-    _camDesired.set(
-      this.playerPos.x + Math.sin(this.camYaw) * horizDist,
-      this.playerPos.y + 1.8 + vertDist,
-      this.playerPos.z + Math.cos(this.camYaw) * horizDist
-    );
-
-    this.camPosSmooth.x = THREE.MathUtils.damp(this.camPosSmooth.x, _camDesired.x, 9, dt);
-    this.camPosSmooth.y = THREE.MathUtils.damp(this.camPosSmooth.y, _camDesired.y, 9, dt);
-    this.camPosSmooth.z = THREE.MathUtils.damp(this.camPosSmooth.z, _camDesired.z, 9, dt);
-
+    // 8. Camera Tracking (First-Person Eye Mode vs Steady Locked Third-Person Orbit)
     const shakeX = (Math.random() - 0.5) * this.shakeIntensity;
     const shakeY = (Math.random() - 0.5) * this.shakeIntensity;
-    this.camera.position.set(
-      this.camPosSmooth.x + shakeX,
-      this.camPosSmooth.y + shakeY,
-      this.camPosSmooth.z
-    );
-    _camLookTarget.set(this.playerPos.x, this.playerPos.y + 1.35, this.playerPos.z);
-    this.camera.lookAt(_camLookTarget);
+    this.operative.root.visible = !isFirstPerson;
+
+    if (isFirstPerson) {
+      const eyeX = this.playerPos.x;
+      const eyeY = this.playerPos.y + 1.56;
+      const eyeZ = this.playerPos.z;
+      const cosP = Math.cos(this.camPitch);
+      this.camera.position.set(eyeX + shakeX, eyeY + shakeY, eyeZ);
+      _camLookTarget.set(
+        eyeX - Math.sin(this.camYaw) * cosP * 10,
+        eyeY - Math.sin(this.camPitch) * 10,
+        eyeZ - Math.cos(this.camYaw) * cosP * 10
+      );
+      this.camera.lookAt(_camLookTarget);
+    } else {
+      const horizDist = Math.cos(this.camPitch) * this.camDist;
+      const vertDist = Math.sin(this.camPitch) * this.camDist;
+      _camDesired.set(
+        this.playerPos.x + Math.sin(this.camYaw) * horizDist,
+        this.playerPos.y + 1.8 + vertDist,
+        this.playerPos.z + Math.cos(this.camYaw) * horizDist
+      );
+      // Zero lag-swing so walking/jumping never rotates or shifts camera angle unless camera is moved
+      this.camPosSmooth.copy(_camDesired);
+      this.camera.position.set(
+        this.camPosSmooth.x + shakeX,
+        this.camPosSmooth.y + shakeY,
+        this.camPosSmooth.z
+      );
+      _camLookTarget.set(this.playerPos.x, this.playerPos.y + 1.35, this.playerPos.z);
+      this.camera.lookAt(_camLookTarget);
+    }
 
     // Follow player with directional shadow frustum
     this.keyLight.position.set(this.playerPos.x + 14, 26, this.playerPos.z + 14);

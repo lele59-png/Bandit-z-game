@@ -88,6 +88,8 @@ function loadSavedControlSettings(): ControlSettings {
       return {
         movementMode:
           parsed.movementMode === 'joystick' ? 'joystick' : 'dpad',
+        cameraMode:
+          parsed.cameraMode === 'first_person' ? 'first_person' : 'third_person',
         buttonScale:
           typeof parsed.buttonScale === 'number'
             ? clampScale(parsed.buttonScale)
@@ -571,6 +573,35 @@ export default function App() {
     engineRef.current?.recenterGyroCamera();
   }, []);
 
+  const handleToggleCameraMode = useCallback(() => {
+    setControlSettings((prev) => {
+      const nextMode = prev.cameraMode === 'first_person' ? 'third_person' : 'first_person';
+      engineRef.current?.showStatusNotice(
+        nextMode === 'first_person'
+          ? 'Mode Kamera: Mata Player (FPS)'
+          : 'Mode Kamera: Kamera Luar (TPS)'
+      );
+      return { ...prev, cameraMode: nextMode };
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.code === 'KeyV' &&
+        !e.repeat &&
+        hud.phase === 'playing' &&
+        !settingsOpen &&
+        !layoutEditorOpen &&
+        !multiplayerOpen
+      ) {
+        handleToggleCameraMode();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hud.phase, settingsOpen, layoutEditorOpen, multiplayerOpen, handleToggleCameraMode]);
+
   const landscapeStyle: React.CSSProperties = isPortrait
     ? {
         position: 'fixed',
@@ -624,6 +655,7 @@ export default function App() {
             onOpenSettings={handleOpenSettings}
             onOpenLayoutEditor={handleOpenLayoutEditorFromHud}
             onRecenterGyro={handleRecenterGyro}
+            onToggleCameraMode={handleToggleCameraMode}
             onToggleMute={handleToggleMute}
             onToggleFullscreen={handleToggleFullscreen}
             onPause={handlePause}

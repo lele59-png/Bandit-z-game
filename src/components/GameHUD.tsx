@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
+  Eye,
   Gamepad2,
   Laptop,
   Maximize2,
@@ -16,6 +17,7 @@ import {
   Shield,
   Swords,
   Terminal,
+  Video,
   Volume2,
   VolumeX,
   Wifi,
@@ -48,6 +50,7 @@ interface GameHUDProps {
   onOpenSettings: () => void;
   onOpenLayoutEditor: () => void;
   onRecenterGyro: () => void;
+  onToggleCameraMode: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onPause: () => void;
@@ -203,6 +206,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenSettings,
   onOpenLayoutEditor,
   onRecenterGyro,
+  onToggleCameraMode,
   onToggleMute,
   onToggleFullscreen,
   onPause,
@@ -276,6 +280,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       ref={hudRootRef}
       className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-4 overflow-hidden"
     >
+      {/* First-Person Center Crosshair Reticle */}
+      {controlSettings.cameraMode === 'first_person' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center"
+        >
+          <div className="relative w-6 h-6 flex items-center justify-center">
+            <div className="w-1.5 h-1.5 rounded-full bg-emerald-400/90 shadow-[0_0_6px_rgba(16,185,129,0.9)]" />
+            <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-px bg-cyan-300/80" />
+            <div className="absolute right-0 top-1/2 -translate-y-1/2 w-1.5 h-px bg-cyan-300/80" />
+            <div className="absolute top-0 left-1/2 -translate-x-1/2 h-1.5 w-px bg-cyan-300/80" />
+            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 h-1.5 w-px bg-cyan-300/80" />
+          </div>
+        </div>
+      )}
+
       {/* Top Perimeter Clusters: Left Status + Top-Center Minimap + Right Actions */}
       <div className="flex items-start justify-between gap-2">
         {/* Top-Left: Operative Status + Progress */}
@@ -423,6 +443,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <Crosshair className="w-4 h-4" />
             </button>
           )}
+
+          <button
+            onClick={onToggleCameraMode}
+            aria-label={
+              controlSettings.cameraMode === 'first_person'
+                ? 'Ganti ke Kamera Luar (TPS)'
+                : 'Ganti ke Kamera Mata Player (FPS)'
+            }
+            title={
+              controlSettings.cameraMode === 'first_person'
+                ? 'Kamera: Mata Player (FPS) [V]'
+                : 'Kamera: Kamera Luar (TPS) [V]'
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-mono font-bold shadow-lg cursor-pointer transition-colors ${
+              controlSettings.cameraMode === 'first_person'
+                ? 'border-emerald-400/80 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-200'
+                : 'border-slate-700 bg-[#080d14]/90 hover:bg-slate-800 text-slate-200'
+            }`}
+          >
+            {controlSettings.cameraMode === 'first_person' ? (
+              <Eye className="w-4 h-4 text-emerald-300" />
+            ) : (
+              <Video className="w-4 h-4 text-cyan-300" />
+            )}
+            <span className="hidden lg:inline">
+              {controlSettings.cameraMode === 'first_person' ? 'FPS' : 'TPS'}
+            </span>
+          </button>
 
           <button
             onClick={onOpenLayoutEditor}
