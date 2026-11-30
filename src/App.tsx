@@ -17,16 +17,23 @@ import { ConnectionStatus, multiplayer } from './game/multiplayer';
 import {
   ControlSettings,
   DEFAULT_CONTROL_SETTINGS,
+  DEFAULT_GRAPHICS_SETTINGS,
+  FpsLimitOption,
+  GraphicsPreset,
+  GraphicsSettings,
   HudButtonId,
   HudButtonLayout,
   HudSnapshot,
   RoomSnapshot,
   SaveProgress,
+  ShadowQuality,
+  ViewDistanceOption,
 } from './game/types';
 
 const SAVE_KEY = 'bandit_breach_3d_save_v1';
 const CALLSIGN_KEY = 'bandit_player_name_v1';
 const SETTINGS_KEY = 'bandit_control_settings_v1';
+const GRAPHICS_KEY = 'bandit_graphics_settings_v1';
 
 function loadSavedProgress(): SaveProgress {
   try {
@@ -100,6 +107,52 @@ function loadSavedControlSettings(): ControlSettings {
     // Ignore
   }
   return { ...DEFAULT_CONTROL_SETTINGS, buttonLayout: {} };
+}
+
+function loadSavedGraphicsSettings(): GraphicsSettings {
+  try {
+    const raw = localStorage.getItem(GRAPHICS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
+      const validPresets: GraphicsPreset[] = ['low', 'medium', 'high', 'custom'];
+      const validFps: FpsLimitOption[] = [30, 45, 60, 0];
+      const validShadows: ShadowQuality[] = ['off', 'low', 'high'];
+      const validDist: ViewDistanceOption[] = ['near', 'medium', 'far'];
+      return {
+        preset: validPresets.includes(parsed.preset as GraphicsPreset)
+          ? (parsed.preset as GraphicsPreset)
+          : DEFAULT_GRAPHICS_SETTINGS.preset,
+        targetFps: validFps.includes(parsed.targetFps as FpsLimitOption)
+          ? (parsed.targetFps as FpsLimitOption)
+          : DEFAULT_GRAPHICS_SETTINGS.targetFps,
+        resolutionScale:
+          typeof parsed.resolutionScale === 'number'
+            ? Math.max(0.5, Math.min(2.0, parsed.resolutionScale))
+            : DEFAULT_GRAPHICS_SETTINGS.resolutionScale,
+        shadows: validShadows.includes(parsed.shadows as ShadowQuality)
+          ? (parsed.shadows as ShadowQuality)
+          : DEFAULT_GRAPHICS_SETTINGS.shadows,
+        bloom:
+          typeof parsed.bloom === 'boolean'
+            ? parsed.bloom
+            : DEFAULT_GRAPHICS_SETTINGS.bloom,
+        particles:
+          typeof parsed.particles === 'boolean'
+            ? parsed.particles
+            : DEFAULT_GRAPHICS_SETTINGS.particles,
+        viewDistance: validDist.includes(parsed.viewDistance as ViewDistanceOption)
+          ? (parsed.viewDistance as ViewDistanceOption)
+          : DEFAULT_GRAPHICS_SETTINGS.viewDistance,
+        showFps:
+          typeof parsed.showFps === 'boolean'
+            ? parsed.showFps
+            : DEFAULT_GRAPHICS_SETTINGS.showFps,
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  return { ...DEFAULT_GRAPHICS_SETTINGS };
 }
 
 function getInitialRoomParam(): string {
@@ -218,6 +271,9 @@ export default function App() {
   const [controlSettings, setControlSettings] = useState<ControlSettings>(
     loadSavedControlSettings
   );
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(
+    loadSavedGraphicsSettings
+  );
 
   useEffect(() => {
     try {
@@ -235,6 +291,15 @@ export default function App() {
     }
     engineRef.current?.updateControlSettings(controlSettings);
   }, [controlSettings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GRAPHICS_KEY, JSON.stringify(graphicsSettings));
+    } catch {
+      // Ignore
+    }
+    engineRef.current?.updateGraphicsSettings(graphicsSettings);
+  }, [graphicsSettings]);
 
   // Enforce permanent landscape container geometry and sync fullscreen state
   useEffect(() => {
@@ -297,6 +362,7 @@ export default function App() {
       },
     });
     engine.updateControlSettings(controlSettings);
+    engine.updateGraphicsSettings(graphicsSettings);
     engineRef.current = engine;
 
     return () => {
@@ -543,6 +609,7 @@ export default function App() {
             hud={hud}
             multiplayerRoom={room}
             controlSettings={controlSettings}
+            graphicsSettings={graphicsSettings}
             isFullscreen={isFullscreen}
             onOpenTerminal={handleOpenTerminal}
             onOpenMultiplayer={handleOpenMultiplayer}
@@ -623,13 +690,16 @@ export default function App() {
           initialRoomQuery={initialRoomParam.current}
         />
 
-        {/* Control Size, Sensitivity & Gyro Settings Modal */}
+        {/* Graphics, FPS, Control Size, Sensitivity & Gyro Settings Modal */}
         <SettingsModal
           isOpen={settingsOpen}
           isPortrait={isPortrait}
           onClose={handleCloseSettings}
           settings={controlSettings}
           onChange={setControlSettings}
+          graphics={graphicsSettings}
+          onGraphicsChange={setGraphicsSettings}
+          currentFps={hud.fps ?? 0}
           onRecenterGyro={handleRecenterGyro}
           onOpenLayoutEditor={handleOpenLayoutEditorFromSettings}
         />

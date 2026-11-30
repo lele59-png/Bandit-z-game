@@ -26,7 +26,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import banditZIcon from '../assets/images/bandit_z_icon_1795989854924.jpg';
 import { SECTORS, getLevelData } from '../game/banditLevels';
 import { resolveHudButtonLayout } from '../game/hudLayout';
-import { ControlSettings, HudSnapshot, RoomSnapshot } from '../game/types';
+import {
+  ControlSettings,
+  GraphicsSettings,
+  HudSnapshot,
+  RoomSnapshot,
+} from '../game/types';
 import { TopCenterMinimap } from './TopCenterMinimap';
 
 type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD';
@@ -35,6 +40,7 @@ interface GameHUDProps {
   hud: HudSnapshot;
   multiplayerRoom: RoomSnapshot | null;
   controlSettings: ControlSettings;
+  graphicsSettings: GraphicsSettings;
   isFullscreen: boolean;
   onOpenTerminal: (level: number) => void;
   onOpenMultiplayer: () => void;
@@ -58,6 +64,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   multiplayerRoom,
   controlSettings,
+  graphicsSettings,
   isFullscreen,
   onOpenTerminal,
   onOpenMultiplayer,
@@ -191,6 +198,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           </div>
 
+          {graphicsSettings.showFps && (
+            <div className="flex items-center justify-between border-t border-slate-800 pt-1.5 font-mono text-[10px]">
+              <span className="text-slate-400">
+                GRAFIK:{' '}
+                <strong className="text-slate-200 uppercase">
+                  {graphicsSettings.preset === 'low'
+                    ? 'Ringan'
+                    : graphicsSettings.preset === 'medium'
+                    ? 'Seimbang'
+                    : graphicsSettings.preset === 'high'
+                    ? 'Tinggi'
+                    : 'Kustom'}
+                </strong>
+              </span>
+              <span
+                className={`font-bold tabular-nums ${
+                  (hud.fps ?? 0) >= 48
+                    ? 'text-emerald-400'
+                    : (hud.fps ?? 0) >= 26
+                    ? 'text-amber-300'
+                    : 'text-rose-400'
+                }`}
+              >
+                {hud.fps && hud.fps > 0 ? `${hud.fps} FPS` : '-- FPS'}
+              </span>
+            </div>
+          )}
+
           {multiplayerRoom && (
             <div className="flex items-center justify-between border-t border-slate-800 pt-1.5 font-mono text-[10px] text-cyan-300">
               <span className="truncate max-w-[140px]">ROOM: {multiplayerRoom.roomName}</span>
@@ -266,8 +301,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           <button
             onClick={onOpenSettings}
-            aria-label="Pengaturan Kontrol"
-            title="Pengaturan Besar Tombol, Sensitivitas & Gyro"
+            aria-label="Pengaturan FPS, Grafik & Kontrol"
+            title="Pengaturan FPS, Grafik, Besar Tombol & Gyro"
             className="rounded-lg border border-slate-700 bg-[#080d14]/90 hover:bg-slate-800 p-2 text-slate-200 shadow-lg cursor-pointer transition-colors"
           >
             <Settings className="w-4 h-4" />

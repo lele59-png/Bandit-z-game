@@ -54,7 +54,7 @@ export const PauseModal: React.FC<ModalProps> = ({
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-600/70 bg-cyan-950/70 hover:bg-cyan-900 px-4 py-2.5 font-mono text-sm font-bold text-cyan-200 cursor-pointer"
           >
             <Sliders className="w-4 h-4" />
-            <span>PENGATURAN KONTROL &amp; GYRO</span>
+            <span>PENGATURAN FPS, GRAFIK &amp; KONTROL</span>
           </button>
         )}
         <button

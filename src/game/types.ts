@@ -99,6 +99,7 @@ export interface HudSnapshot {
   nearbyGateBlocked: boolean;
   statusMessage: string;
   muted: boolean;
+  fps?: number;
   minimap?: MinimapSnapshot;
 }
 
@@ -190,4 +191,55 @@ export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
   buttonLayout: {},
 };
 
+export type GraphicsPreset = 'low' | 'medium' | 'high' | 'custom';
+export type FpsLimitOption = 30 | 45 | 60 | 0; // 0 = Unlimited / Native
+export type ShadowQuality = 'off' | 'low' | 'high';
+export type ViewDistanceOption = 'near' | 'medium' | 'far';
+
+export interface GraphicsSettings {
+  preset: GraphicsPreset;
+  targetFps: FpsLimitOption;
+  resolutionScale: number; // 0.5 to 1.5
+  shadows: ShadowQuality;
+  bloom: boolean;
+  particles: boolean;
+  viewDistance: ViewDistanceOption;
+  showFps: boolean;
+}
+
+export const GRAPHICS_PRESETS: Record<
+  Exclude<GraphicsPreset, 'custom'>,
+  Omit<GraphicsSettings, 'targetFps' | 'showFps'>
+> = {
+  low: {
+    preset: 'low',
+    resolutionScale: 0.7,
+    shadows: 'off',
+    bloom: false,
+    particles: false,
+    viewDistance: 'near',
+  },
+  medium: {
+    preset: 'medium',
+    resolutionScale: 1.0,
+    shadows: 'low',
+    bloom: false,
+    particles: true,
+    viewDistance: 'medium',
+  },
+  high: {
+    preset: 'high',
+    resolutionScale: 1.5,
+    shadows: 'high',
+    bloom: true,
+    particles: true,
+    viewDistance: 'far',
+  },
+};
+
+export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
+  ...GRAPHICS_PRESETS.medium,
+  targetFps: 60,
+  showFps: true,
+};
 

@@ -11,7 +11,9 @@ import { ProceduralTexturePack, createProceduralTextures } from './textures';
 import {
   ControlSettings,
   DEFAULT_CONTROL_SETTINGS,
+  DEFAULT_GRAPHICS_SETTINGS,
   GamePhase,
+  GraphicsSettings,
   HudSnapshot,
   RemotePlayerState,
 } from './types';
@@ -142,10 +144,19 @@ export class GameEngine {
   private interactJustPressed = false;
   private attackJustPressed = false;
   private controlSettings: ControlSettings = { ...DEFAULT_CONTROL_SETTINGS };
+  private graphicsSettings: GraphicsSettings = { ...DEFAULT_GRAPHICS_SETTINGS };
   private lastGyroAlpha: number | null = null;
   private lastGyroBeta: number | null = null;
   private lastGyroGamma: number | null = null;
   private gyroBound = false;
+
+  // FPS pacing & measurement
+  private lastRenderTime = 0;
+  private lastSimTime = performance.now();
+  private simElapsed = 0;
+  private fpsSamples = 0;
+  private fpsWindowStart = performance.now();
+  private currentFps = 0;
 
   private onHudUpdate: (snapshot: HudSnapshot) => void;
   private onOpenTerminal: (level: number) => void;
@@ -199,11 +210,13 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
-    );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
+    const initShadows = !this.isSoftwareGl && this.graphicsSettings.shadows !== 'off';
+    this.renderer.shadowMap.enabled = initShadows;
+    this.renderer.shadowMap.type =
+      this.graphicsSettings.shadows === 'high'
+        ? THREE.PCFSoftShadowMap
+        : THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     container.appendChild(this.renderer.domElement);
 
@@ -218,7 +231,7 @@ export class GameEngine {
       55,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
-      460
+      this.getTargetViewFar()
     );
 
     // 5. Balanced 3-Point Studio Lighting Rig + Dynamic Tactical Fill Light
@@ -227,8 +240,9 @@ export class GameEngine {
 
     this.keyLight = new THREE.DirectionalLight(0xfff4e0, 1.95);
     this.keyLight.position.set(18, 28, 16);
-    this.keyLight.castShadow = true;
-    const shadowSize = this.isSoftwareGl ? 1024 : 2048;
+    this.keyLight.castShadow = initShadows;
+    const shadowSize =
+      this.isSoftwareGl || this.graphicsSettings.shadows !== 'high' ? 1024 : 2048;
     this.keyLight.shadow.mapSize.width = shadowSize;
     this.keyLight.shadow.mapSize.height = shadowSize;
     this.keyLight.shadow.camera.near = 2;
@@ -271,20 +285,11 @@ export class GameEngine {
     });
     this.dustPoints = new THREE.Points(this.dustGeo, this.dustMat);
     this.dustPoints.frustumCulled = false;
+    this.dustPoints.visible = this.graphicsSettings.particles;
     this.scene.add(this.dustPoints);
 
-    // GPU Post-Processing Pipeline (Bloom for LEDs/lasers + ACES OutputPass; skipped on software WebGL)
-    if (!this.isSoftwareGl) {
-      const w = Math.max(1, container.clientWidth);
-      const h = Math.max(1, container.clientHeight);
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      this.composer.setSize(w, h);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.42, 0.88);
-      this.composer.addPass(this.bloomPass);
-      this.composer.addPass(new OutputPass());
-    }
+    // GPU Post-Processing Pipeline (created only when Bloom is enabled on hardware GPU)
+    this.syncBloomPipeline();
 
     // 6. Initialize Particle & Bolt Pools
     const partGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
@@ -350,7 +355,7 @@ export class GameEngine {
     }
 
     this.scene.background = new THREE.Color(sector.fogColor);
-    this.scene.fog = new THREE.FogExp2(sector.fogColor, 0.012);
+    this.scene.fog = new THREE.FogExp2(sector.fogColor, this.getTargetFogDensity());
     this.playerFillLight.color.setHex(sector.accentColor).lerp(new THREE.Color(0xe0f2fe), 0.65);
     this.dustMat.color.setHex(sector.accentColor).lerp(new THREE.Color(0xffffff), 0.55);
 
@@ -912,7 +917,7 @@ export class GameEngine {
     if (this.disposed) return;
     const w = this.container.clientWidth;
     const h = Math.max(1, this.container.clientHeight);
-    const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const pr = this.getTargetPixelRatio();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -984,6 +989,119 @@ export class GameEngine {
       this.lastGyroBeta = null;
       this.lastGyroGamma = null;
     }
+  }
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const scale = this.graphicsSettings?.resolutionScale ?? 1.0;
+    return THREE.MathUtils.clamp(scale, 0.5, 2.0);
+  }
+
+  private getTargetViewFar(): number {
+    const dist = this.graphicsSettings?.viewDistance ?? 'medium';
+    if (dist === 'near') return 175;
+    if (dist === 'medium') return 290;
+    return 460;
+  }
+
+  private getTargetFogDensity(): number {
+    const dist = this.graphicsSettings?.viewDistance ?? 'medium';
+    if (dist === 'near') return 0.019;
+    if (dist === 'medium') return 0.014;
+    return 0.011;
+  }
+
+  private syncBloomPipeline() {
+    const wantBloom = !this.isSoftwareGl && this.graphicsSettings.bloom;
+    if (wantBloom && !this.composer) {
+      const w = Math.max(1, this.container.clientWidth);
+      const h = Math.max(1, this.container.clientHeight);
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.setPixelRatio(this.getTargetPixelRatio());
+      this.composer.setSize(w, h);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.32, 0.42, 0.88);
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    } else if (!wantBloom && this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+      this.bloomPass = null;
+    }
+  }
+
+  public updateGraphicsSettings(next: GraphicsSettings) {
+    const prev = this.graphicsSettings;
+    this.graphicsSettings = { ...next };
+
+    // 1. Resolution / PixelRatio
+    const pr = this.getTargetPixelRatio();
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h);
+
+    // 2. Dynamic Shadows
+    const wantShadows = !this.isSoftwareGl && next.shadows !== 'off';
+    const wantShadowType =
+      next.shadows === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    const wantShadowSize = next.shadows === 'high' ? 2048 : 1024;
+    const shadowStateChanged =
+      this.renderer.shadowMap.enabled !== wantShadows ||
+      this.renderer.shadowMap.type !== wantShadowType;
+
+    this.renderer.shadowMap.enabled = wantShadows;
+    this.renderer.shadowMap.type = wantShadowType;
+    this.keyLight.castShadow = wantShadows;
+
+    if (this.keyLight.shadow.mapSize.width !== wantShadowSize) {
+      this.keyLight.shadow.mapSize.width = wantShadowSize;
+      this.keyLight.shadow.mapSize.height = wantShadowSize;
+      if (this.keyLight.shadow.map) {
+        this.keyLight.shadow.map.dispose();
+        this.keyLight.shadow.map = null;
+      }
+    }
+
+    if (shadowStateChanged) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.material) {
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            m.needsUpdate = true;
+          }
+        }
+      });
+    }
+
+    // 3. Bloom Post-Processing
+    this.syncBloomPipeline();
+    if (this.composer) {
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(w, h);
+    }
+
+    // 4. Particles
+    if (this.dustPoints) {
+      this.dustPoints.visible = next.particles;
+    }
+
+    // 5. View Distance & Fog
+    if (prev.viewDistance !== next.viewDistance) {
+      this.camera.far = this.getTargetViewFar();
+      this.camera.updateProjectionMatrix();
+      if (this.scene.fog && this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = this.getTargetFogDensity();
+      }
+    }
+
+    // Reset FPS pacing timer so targetFps changes apply cleanly
+    this.lastRenderTime = 0;
   }
 
   public recenterGyroCamera() {
@@ -1107,12 +1225,31 @@ export class GameEngine {
     return this.activeLevel;
   }
 
-  private tick = () => {
+  private tick = (now = performance.now()) => {
     if (this.disposed) return;
 
-    const rawDt = this.clock.getDelta();
+    if (!this.isSoftwareGl && this.graphicsSettings.targetFps > 0 && this.lastRenderTime > 0) {
+      const minInterval = 1000 / this.graphicsSettings.targetFps;
+      if (now - this.lastRenderTime < minInterval - 1.5) {
+        this.frameId = requestAnimationFrame(this.tick);
+        return;
+      }
+    }
+    this.lastRenderTime = now;
+
+    const rawDt = Math.max(0.001, (now - this.lastSimTime) / 1000);
+    this.lastSimTime = now;
     const dt = Math.min(rawDt, 0.05);
-    const elapsed = this.clock.elapsedTime;
+    this.simElapsed += dt;
+    const elapsed = this.simElapsed;
+
+    this.fpsSamples++;
+    const fpsElapsed = now - this.fpsWindowStart;
+    if (fpsElapsed >= 500) {
+      this.currentFps = Math.round((this.fpsSamples * 1000) / fpsElapsed);
+      this.fpsSamples = 0;
+      this.fpsWindowStart = now;
+    }
 
     if (this.phase === 'playing') {
       if (this.hitstopTimer > 0) {
@@ -1126,23 +1263,25 @@ export class GameEngine {
 
     this.updateRemotePlayers(dt, elapsed);
 
-    // Update atmospheric floating dust motes smoothly around the player
-    const count = this.dustPositions.length / 3;
-    for (let i = 0; i < count; i++) {
-      const idx = i * 3;
-      this.dustPositions[idx + 1] += dt * (0.14 + (i % 5) * 0.03);
-      this.dustPositions[idx] += Math.sin(elapsed * 0.6 + i) * dt * 0.12;
-      if (this.dustPositions[idx + 1] > 9.0) {
-        this.dustPositions[idx + 1] = 0.25;
+    // Update atmospheric floating dust motes smoothly around the player (skip when particles disabled)
+    if (this.graphicsSettings.particles) {
+      const count = this.dustPositions.length / 3;
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        this.dustPositions[idx + 1] += dt * (0.14 + (i % 5) * 0.03);
+        this.dustPositions[idx] += Math.sin(elapsed * 0.6 + i) * dt * 0.12;
+        if (this.dustPositions[idx + 1] > 9.0) {
+          this.dustPositions[idx + 1] = 0.25;
+        }
+        // Keep dust volume centered around player Z so corridor always has atmospheric depth
+        if (this.dustPositions[idx + 2] - this.playerPos.z > 22) {
+          this.dustPositions[idx + 2] -= 44;
+        } else if (this.dustPositions[idx + 2] - this.playerPos.z < -22) {
+          this.dustPositions[idx + 2] += 44;
+        }
       }
-      // Keep dust volume centered around player Z so corridor always has atmospheric depth
-      if (this.dustPositions[idx + 2] - this.playerPos.z > 22) {
-        this.dustPositions[idx + 2] -= 44;
-      } else if (this.dustPositions[idx + 2] - this.playerPos.z < -22) {
-        this.dustPositions[idx + 2] += 44;
-      }
+      (this.dustGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
-    (this.dustGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
     this.playerFillLight.position.set(
       this.playerPos.x,
@@ -1150,19 +1289,18 @@ export class GameEngine {
       this.playerPos.z + 0.6
     );
 
-    if (this.composer) {
+    if (this.composer && this.graphicsSettings.bloom && !this.isSoftwareGl) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
     }
 
-    const now = performance.now();
     if (now - this.lastHudPush > 90) {
       this.pushHud(false);
     }
 
     if (this.isSoftwareGl) {
-      this.afterDraw(this.tick);
+      this.afterDraw(() => this.tick(performance.now()));
     } else {
       this.frameId = requestAnimationFrame(this.tick);
     }
@@ -1928,6 +2066,7 @@ export class GameEngine {
       nearbyGateBlocked,
       statusMessage: this.statusMessage,
       muted: audio.isMuted(),
+      fps: this.currentFps,
       minimap: this.world
         ? {
             arenaHalfW: this.world.maxHalfWidth + 0.7,

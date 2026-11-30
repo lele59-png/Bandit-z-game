@@ -6,12 +6,16 @@ import {
   ArrowUp,
   Compass,
   Crosshair,
+  Eye,
   Gamepad2,
+  Gauge,
   Maximize2,
+  Monitor,
   MousePointer2,
   Move,
   RotateCcw,
   Sliders,
+  Sparkles,
   Swords,
   Terminal,
   Wind,
@@ -30,7 +34,18 @@ import {
   getDefaultButtonPosition,
   resolveHudButtonLayout,
 } from '../game/hudLayout';
-import { ControlSettings, DEFAULT_CONTROL_SETTINGS, HudButtonId } from '../game/types';
+import {
+  ControlSettings,
+  DEFAULT_CONTROL_SETTINGS,
+  DEFAULT_GRAPHICS_SETTINGS,
+  FpsLimitOption,
+  GRAPHICS_PRESETS,
+  GraphicsPreset,
+  GraphicsSettings,
+  HudButtonId,
+  ShadowQuality,
+  ViewDistanceOption,
+} from '../game/types';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -38,6 +53,9 @@ interface SettingsModalProps {
   onClose: () => void;
   settings: ControlSettings;
   onChange: (next: ControlSettings) => void;
+  graphics: GraphicsSettings;
+  onGraphicsChange: (next: GraphicsSettings) => void;
+  currentFps?: number;
   onRecenterGyro: () => void;
   onOpenLayoutEditor: () => void;
 }
@@ -48,10 +66,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   settings,
   onChange,
+  graphics,
+  onGraphicsChange,
+  currentFps = 0,
   onRecenterGyro,
   onOpenLayoutEditor,
 }) => {
-  const [activeTab, setActiveTab] = useState<'general' | 'positions'>('general');
+  const [activeTab, setActiveTab] = useState<'graphics' | 'general' | 'positions'>('graphics');
   const [selectedBtn, setSelectedBtn] = useState<HudButtonId>('KeyW');
   const [gyroNotice, setGyroNotice] = useState<string | null>(null);
 
@@ -227,10 +248,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <Sliders className="w-5 h-5 text-emerald-400 shrink-0" />
             <div>
               <div className="font-mono text-xs sm:text-sm font-bold text-slate-100">
-                PENGATURAN KONTROL, POSISI TOMBOL &amp; GYRO
+                PENGATURAN FPS, GRAFIK &amp; KONTROL
               </div>
               <div className="font-mono text-[10px] sm:text-[11px] text-slate-400">
-                Atur kedudukan setiap tombol gerak, ukuran, sensitivitas, dan sensor gyro
+                Optimalkan FPS agar bebas lag, kualitas grafik 3D, posisi tombol, &amp; gyro
               </div>
             </div>
           </div>
@@ -245,7 +266,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Settings Tab Bar */}
-        <div className="flex items-center gap-2 border-b border-slate-800 bg-[#070c14] px-4 py-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-[#070c14] px-4 py-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('graphics')}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-bold cursor-pointer transition-colors ${
+              activeTab === 'graphics'
+                ? 'border-amber-400 bg-amber-400 text-slate-950'
+                : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5" />
+            <span>FPS &amp; Grafik</span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab('general')}
@@ -272,7 +305,323 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {activeTab === 'general' ? (
+        {activeTab === 'graphics' ? (
+          /* Tab 0: FPS & Graphics Settings */
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Left Column: Quality Presets + FPS Limiter */}
+            <div className="space-y-4">
+              {/* Quick Graphics Presets */}
+              <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-amber-300">
+                    <Monitor className="w-4 h-4" /> PRESET KUALITAS GRAFIK
+                  </span>
+                  <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-300">
+                    {graphics.preset === 'low'
+                      ? 'Ringan'
+                      : graphics.preset === 'medium'
+                      ? 'Seimbang'
+                      : graphics.preset === 'high'
+                      ? 'Tinggi'
+                      : 'Kustom'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+                  {(
+                    [
+                      {
+                        id: 'low' as Exclude<GraphicsPreset, 'custom'>,
+                        title: 'Ringan',
+                        desc: 'Anti-Lag',
+                      },
+                      {
+                        id: 'medium' as Exclude<GraphicsPreset, 'custom'>,
+                        title: 'Seimbang',
+                        desc: 'Lancar 60Hz',
+                      },
+                      {
+                        id: 'high' as Exclude<GraphicsPreset, 'custom'>,
+                        title: 'Tinggi',
+                        desc: 'HD + Bloom',
+                      },
+                    ] as const
+                  ).map((p) => {
+                    const active = graphics.preset === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          onGraphicsChange({
+                            ...graphics,
+                            ...GRAPHICS_PRESETS[p.id],
+                            targetFps: p.id === 'low' ? 30 : graphics.targetFps,
+                          })
+                        }
+                        className={`rounded-lg border px-2.5 py-2 text-left cursor-pointer transition-colors ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        <div className="font-bold">{p.title}</div>
+                        <div className="text-[10px] text-slate-400">{p.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Pilih <strong className="text-emerald-300">Ringan (Anti-Lag)</strong> jika
+                  game terasa patah-patah di HP atau laptop spek rendah.
+                </p>
+              </div>
+
+              {/* Target FPS Cap & Live Counter Toggle */}
+              <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-emerald-400">
+                    <Gauge className="w-4 h-4" /> BATAS TARGET FPS
+                  </span>
+                  <span className="font-mono text-xs font-bold text-cyan-300 tabular-nums">
+                    {currentFps > 0 ? `LIVE: ${currentFps} FPS` : 'SIAP'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-[11px]">
+                  {(
+                    [
+                      { val: 30 as FpsLimitOption, label: '30 FPS', sub: 'Hemat' },
+                      { val: 45 as FpsLimitOption, label: '45 FPS', sub: 'Stabil' },
+                      { val: 60 as FpsLimitOption, label: '60 FPS', sub: 'Mulus' },
+                      { val: 0 as FpsLimitOption, label: 'Maks', sub: 'Auto' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = graphics.targetFps === opt.val;
+                    return (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() =>
+                          onGraphicsChange({ ...graphics, targetFps: opt.val })
+                        }
+                        className={`rounded-lg border px-2 py-2 text-center cursor-pointer transition-colors ${
+                          active
+                            ? 'border-emerald-500 bg-emerald-950/70 text-emerald-200 font-bold'
+                            : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        <div>{opt.label}</div>
+                        <div className="text-[9px] text-slate-400 font-normal">
+                          {opt.sub}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between rounded border border-slate-800/80 bg-[#03060b] px-3 py-2">
+                  <span className="font-mono text-[11px] text-slate-300">
+                    Tampilkan Penghitung FPS di Layar
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onGraphicsChange({ ...graphics, showFps: !graphics.showFps })
+                    }
+                    className={`rounded border px-2.5 py-1 font-mono text-[11px] font-bold cursor-pointer transition-colors ${
+                      graphics.showFps
+                        ? 'border-emerald-500 bg-emerald-500 text-slate-950'
+                        : 'border-slate-700 bg-slate-900 text-slate-300'
+                    }`}
+                  >
+                    {graphics.showFps ? 'TAMPIL' : 'SEMBUNYI'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Fine-grained Graphics Sliders & Toggles */}
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-cyan-400">
+                    <Sparkles className="w-4 h-4" /> DETAIL GRAFIK 3D
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    Perubahan langsung aktif
+                  </span>
+                </div>
+
+                {/* Render Resolution Scale */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-slate-300">Skala Resolusi Render</span>
+                    <span className="font-bold text-cyan-300 tabular-nums">
+                      {Math.round(graphics.resolutionScale * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.5}
+                    step={0.1}
+                    value={graphics.resolutionScale}
+                    onChange={(e) =>
+                      onGraphicsChange({
+                        ...graphics,
+                        preset: 'custom',
+                        resolutionScale: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-cyan-400 cursor-pointer"
+                  />
+                  <div className="flex justify-between font-mono text-[10px] text-slate-500">
+                    <span>50% (Ringan)</span>
+                    <span>100% (Normal)</span>
+                    <span>150% (Tajam)</span>
+                  </div>
+                </div>
+
+                {/* Shadows */}
+                <div className="space-y-1.5">
+                  <div className="font-mono text-[11px] text-slate-300">
+                    Bayangan Dinamis (Shadows)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 font-mono text-[11px]">
+                    {(
+                      [
+                        { val: 'off' as ShadowQuality, label: 'Mati (Cepat)' },
+                        { val: 'low' as ShadowQuality, label: 'Sedang' },
+                        { val: 'high' as ShadowQuality, label: 'Tinggi' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.val}
+                        type="button"
+                        onClick={() =>
+                          onGraphicsChange({
+                            ...graphics,
+                            preset: 'custom',
+                            shadows: s.val,
+                          })
+                        }
+                        className={`rounded border py-1.5 cursor-pointer transition-colors ${
+                          graphics.shadows === s.val
+                            ? 'border-cyan-400 bg-cyan-950/70 text-cyan-200 font-bold'
+                            : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Bloom & Particles Toggles */}
+                <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onGraphicsChange({
+                        ...graphics,
+                        preset: 'custom',
+                        bloom: !graphics.bloom,
+                      })
+                    }
+                    className={`rounded-lg border px-3 py-2 text-left cursor-pointer transition-colors ${
+                      graphics.bloom
+                        ? 'border-amber-400/80 bg-amber-950/60 text-amber-200 font-bold'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div>Efek Bloom</div>
+                    <div className="text-[10px] font-normal text-slate-400">
+                      {graphics.bloom ? 'Aktif (Berat)' : 'Mati (Cepat)'}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onGraphicsChange({
+                        ...graphics,
+                        preset: 'custom',
+                        particles: !graphics.particles,
+                      })
+                    }
+                    className={`rounded-lg border px-3 py-2 text-left cursor-pointer transition-colors ${
+                      graphics.particles
+                        ? 'border-emerald-500/80 bg-emerald-950/60 text-emerald-200 font-bold'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div>Partikel Debu</div>
+                    <div className="text-[10px] font-normal text-slate-400">
+                      {graphics.particles ? 'Aktif' : 'Mati'}
+                    </div>
+                  </button>
+                </div>
+
+                {/* View Distance */}
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300">
+                    <Eye className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Jarak Pandang (Draw Distance)</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 font-mono text-[11px]">
+                    {(
+                      [
+                        { val: 'near' as ViewDistanceOption, label: 'Dekat' },
+                        { val: 'medium' as ViewDistanceOption, label: 'Sedang' },
+                        { val: 'far' as ViewDistanceOption, label: 'Jauh' },
+                      ] as const
+                    ).map((vd) => (
+                      <button
+                        key={vd.val}
+                        type="button"
+                        onClick={() =>
+                          onGraphicsChange({
+                            ...graphics,
+                            preset: 'custom',
+                            viewDistance: vd.val,
+                          })
+                        }
+                        className={`rounded border py-1.5 cursor-pointer transition-colors ${
+                          graphics.viewDistance === vd.val
+                            ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200 font-bold'
+                            : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {vd.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer Actions */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onGraphicsChange({ ...DEFAULT_GRAPHICS_SETTINGS })}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-2.5 font-mono text-xs text-slate-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Grafik</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="flex-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 py-2.5 font-mono text-xs font-extrabold text-slate-950 cursor-pointer"
+                >
+                  SIMPAN &amp; TUTUP
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'general' ? (
           /* Tab 1: General Size, Sensitivity & Gyro */
           <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Left Column: Button Size + Touch/Mouse Sensitivity */}

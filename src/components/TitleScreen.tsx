@@ -71,10 +71,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             onClick={onOpenSettings}
             className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-900/90 hover:bg-slate-800 px-2.5 py-1 text-[11px] font-mono text-slate-200 cursor-pointer"
-            title="Atur Besar Tombol, Sensitivitas & Gyro"
+            title="Atur FPS, Grafik, Besar Tombol, Sensitivitas & Gyro"
           >
             <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Kontrol &amp; Gyro</span>
+            <span>Grafik, FPS &amp; Kontrol</span>
           </button>
           {multiplayerRoom && (
             <button
