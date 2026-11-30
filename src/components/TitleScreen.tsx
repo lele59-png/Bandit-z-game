@@ -9,6 +9,7 @@ interface TitleScreenProps {
   clearedCount: number;
   multiplayerRoom: RoomSnapshot | null;
   isFullscreen: boolean;
+  modalOpen?: boolean;
   onStart: () => void;
   onSelectSector: (sectorId: number) => void;
   onUnlockAllSectors: () => void;
@@ -23,6 +24,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   clearedCount,
   multiplayerRoom,
   isFullscreen,
+  modalOpen = false,
   onStart,
   onSelectSector,
   onUnlockAllSectors,
@@ -32,17 +34,28 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleFullscreen,
 }) => {
   useEffect(() => {
+    if (modalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.code === 'Space') {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          tag === 'BUTTON' ||
+          tag === 'A' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
         e.preventDefault();
         onStart();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onStart]);
+  }, [modalOpen, onStart]);
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col justify-between p-4 sm:p-8 bg-gradient-to-t from-[#05080d]/90 via-[#05080d]/35 to-[#05080d]/70 overflow-y-auto">

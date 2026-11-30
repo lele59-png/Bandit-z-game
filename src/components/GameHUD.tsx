@@ -239,6 +239,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
+  useEffect(() => {
+    const clearAllMove = () => {
+      onMoveKey('KeyW', false);
+      onMoveKey('KeyA', false);
+      onMoveKey('KeyS', false);
+      onMoveKey('KeyD', false);
+      onAnalogMove(0, 0);
+    };
+    clearAllMove();
+    return clearAllMove;
+  }, [showControls, controlSettings.movementMode, onMoveKey, onAnalogMove]);
+
   const currentLvlData = getLevelData(hud.activeLevel);
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / hud.maxHp) * 100)));
   const empPct = Math.max(

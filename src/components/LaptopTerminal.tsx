@@ -55,6 +55,8 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const solvedSentRef = useRef<boolean>(false);
+  const solveTimerRef = useRef<number | null>(null);
 
   const handleCopyText = async (text: string, tag: string) => {
     let copied = false;
@@ -89,6 +91,11 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
 
   // Re-initialize shell session whenever target level changes
   useEffect(() => {
+    if (solveTimerRef.current !== null) {
+      window.clearTimeout(solveTimerRef.current);
+      solveTimerRef.current = null;
+    }
+    solvedSentRef.current = false;
     const sess = new BanditShellSession(levelData);
     sessionRef.current = sess;
     setPrompt(sess.getPrompt());
@@ -113,7 +120,14 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
         text: `Misi: ${levelData.goalId}. Ketik \`help\`, \`mission\`, atau \`hint\` jika butuh bantuan.`,
       },
     ]);
-    setTimeout(() => inputRef.current?.focus(), 40);
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 40);
+    return () => {
+      window.clearTimeout(focusTimer);
+      if (solveTimerRef.current !== null) {
+        window.clearTimeout(solveTimerRef.current);
+        solveTimerRef.current = null;
+      }
+    };
   }, [level, levelData]);
 
   useEffect(() => {
@@ -164,8 +178,14 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
     }
 
     if (res.solvedPassword) {
-      audio.playAccessGranted();
-      setTimeout(() => onSolved(level), 480);
+      if (!solvedSentRef.current) {
+        solvedSentRef.current = true;
+        audio.playAccessGranted();
+        solveTimerRef.current = window.setTimeout(() => {
+          solveTimerRef.current = null;
+          onSolved(level);
+        }, 480);
+      }
     } else if (res.lines.some((l) => l.kind === 'error')) {
       audio.playError();
     }
@@ -223,15 +243,20 @@ export const LaptopTerminal: React.FC<LaptopTerminalProps> = ({
 
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (solvedSentRef.current) return;
     const attempt = passwordInput.trim();
     if (!attempt) return;
     if (attempt === levelData.password) {
+      solvedSentRef.current = true;
       setAuthError('');
       audio.playAccessGranted();
       appendLines([
         { kind: 'success', text: `AUTENTIKASI BERHASIL! Membuka akses ke Bandit ${String(level + 1).padStart(2, '0')}...` },
       ]);
-      setTimeout(() => onSolved(level), 450);
+      solveTimerRef.current = window.setTimeout(() => {
+        solveTimerRef.current = null;
+        onSolved(level);
+      }, 450);
     } else {
       audio.playError();
       setAuthError('Password salah. Periksa output terminal di sebelah kiri.');

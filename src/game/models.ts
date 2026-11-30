@@ -16,6 +16,7 @@ export interface OperativeRig {
   rightElbow: THREE.Group;
   laptopGroup: THREE.Group;
   laptopLid: THREE.Mesh;
+  carriedLaptop: THREE.Mesh;
   visorMat: THREE.MeshStandardMaterial;
   thrusterMat: THREE.MeshStandardMaterial;
   empRing: THREE.Mesh;
@@ -564,6 +565,7 @@ export function createOperativeModel(
     rightElbow,
     laptopGroup,
     laptopLid,
+    carriedLaptop,
     visorMat,
     thrusterMat,
     empRing,

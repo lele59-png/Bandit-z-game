@@ -432,17 +432,20 @@ export default function App() {
   const handleStart = useCallback(() => {
     requestAppFullscreen();
     tryLockLandscapeOrientation();
+    engineRef.current?.clearInputs();
     engineRef.current?.startNewGame();
   }, []);
 
   const handleSelectSector = useCallback((sectorId: number) => {
     requestAppFullscreen();
     tryLockLandscapeOrientation();
+    engineRef.current?.clearInputs();
     engineRef.current?.jumpToSector(sectorId);
   }, []);
 
   const handleOpenTerminal = useCallback((lvl: number) => {
     setTerminalLevel(lvl);
+    engineRef.current?.clearInputs();
     engineRef.current?.openTerminalMode(lvl);
   }, []);
 
@@ -460,6 +463,7 @@ export default function App() {
   }, [hud.muted]);
 
   const handlePause = useCallback(() => {
+    engineRef.current?.clearInputs();
     engineRef.current?.pauseGame();
   }, []);
 
@@ -479,10 +483,12 @@ export default function App() {
   }, []);
 
   const handleRetry = useCallback(() => {
+    engineRef.current?.clearInputs();
     engineRef.current?.retrySector();
   }, []);
 
   const handleReturnTitle = useCallback(() => {
+    engineRef.current?.clearInputs();
     engineRef.current?.returnToTitle();
   }, []);
 
@@ -585,22 +591,51 @@ export default function App() {
     });
   }, []);
 
+  const anyModalOpen = settingsOpen || layoutEditorOpen || multiplayerOpen;
+
+  useEffect(() => {
+    engineRef.current?.setUiBlockingInput(anyModalOpen);
+  }, [anyModalOpen]);
+
+  useEffect(() => {
+    if (!anyModalOpen) return;
+    const onEscapeModal = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      if (layoutEditorOpen) {
+        handleCloseLayoutEditor();
+      } else if (settingsOpen) {
+        handleCloseSettings();
+      } else if (multiplayerOpen) {
+        handleCloseMultiplayer();
+      }
+    };
+    window.addEventListener('keydown', onEscapeModal);
+    return () => window.removeEventListener('keydown', onEscapeModal);
+  }, [
+    anyModalOpen,
+    layoutEditorOpen,
+    settingsOpen,
+    multiplayerOpen,
+    handleCloseLayoutEditor,
+    handleCloseSettings,
+    handleCloseMultiplayer,
+  ]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.code === 'KeyV' &&
         !e.repeat &&
         hud.phase === 'playing' &&
-        !settingsOpen &&
-        !layoutEditorOpen &&
-        !multiplayerOpen
+        !anyModalOpen
       ) {
         handleToggleCameraMode();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.phase, settingsOpen, layoutEditorOpen, multiplayerOpen, handleToggleCameraMode]);
+  }, [hud.phase, anyModalOpen, handleToggleCameraMode]);
 
   const landscapeStyle: React.CSSProperties = isPortrait
     ? {
@@ -631,6 +666,7 @@ export default function App() {
             clearedCount={hud.clearedLevels.length}
             multiplayerRoom={room}
             isFullscreen={isFullscreen}
+            modalOpen={anyModalOpen}
             onStart={handleStart}
             onSelectSector={handleSelectSector}
             onUnlockAllSectors={handleUnlockAll}

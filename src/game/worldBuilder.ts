@@ -347,8 +347,8 @@ export function buildSectorWorld(
     group.add(mesh);
     disposableGeos.push(geo);
 
-    // Subtle top safety trim strip on elevated platforms
-    const capGeo = new THREE.BoxGeometry(w + 0.04, 0.06, d + 0.04);
+    // Subtle top safety trim strip on elevated platforms (>= 0.02m top offset to avoid Z-fighting)
+    const capGeo = new THREE.BoxGeometry(w + 0.04, 0.08, d + 0.04);
     const cap = new THREE.Mesh(capGeo, railMat);
     cap.position.set(x, yBottom + h - 0.02, z);
     cap.receiveShadow = true;
@@ -398,11 +398,14 @@ export function buildSectorWorld(
 
     // Floor braided power cable conduit connecting Terminal station to corridor edge
     const edgeX = termX > 0 ? arenaHalfW - 0.5 : -arenaHalfW + 0.5;
-    const spanLen = Math.abs(edgeX - termX);
+    const cableStartX = termOnPlatform
+      ? termX + (termX > 0 ? 3.8 : -3.8)
+      : termX;
+    const spanLen = Math.max(0.5, Math.abs(edgeX - cableStartX));
     const cableGeo = new THREE.CylinderGeometry(0.06, 0.06, spanLen, 8);
     cableGeo.rotateZ(Math.PI / 2);
     const cable = new THREE.Mesh(cableGeo, cableMat);
-    cable.position.set((termX + edgeX) / 2, 0.05, termZ - 0.8);
+    cable.position.set((cableStartX + edgeX) / 2, 0.06, termZ - 0.8);
     cable.receiveShadow = true;
     group.add(cable);
     disposableGeos.push(cableGeo);
@@ -428,7 +431,8 @@ export function buildSectorWorld(
     group.add(gateRig.root);
 
     for (const s of [-1, 1]) {
-      addPlatform(s * 16.5, 0, gateZ, 23.0, 4.3, 1.3, bridgeMat);
+      // Positioned cleanly outside pillar outer face (x = ±5.75..28.0) so pillars never Z-fight
+      addPlatform(s * 16.875, 0, gateZ, 22.25, 4.1, 1.15, bridgeMat);
     }
 
     gates.push({

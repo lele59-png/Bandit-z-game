@@ -133,10 +133,12 @@ export class GameEngine {
   private camPosSmooth = new THREE.Vector3(0, 6, 18);
   private shakeIntensity = 0;
   private isDragging = false;
+  private dragPointerId: number | null = null;
   private lastPointerX = 0;
   private lastPointerY = 0;
 
   // Input state
+  private uiBlockingInput = false;
   private heldKeys = new Set<string>();
   private virtualAnalog = { x: 0, z: 0 };
   private jumpJustPressed = false;
@@ -350,6 +352,7 @@ export class GameEngine {
     }
     if (this.operative) {
       this.scene.remove(this.operative.root);
+      this.disposeRigResources(this.operative.root);
     }
     if (this.textures) {
       this.textures.dispose();
@@ -432,13 +435,31 @@ export class GameEngine {
     this.pushHud(true);
   }
 
+  public clearInputs() {
+    this.heldKeys.clear();
+    this.virtualAnalog.x = 0;
+    this.virtualAnalog.z = 0;
+    this.isDragging = false;
+    this.dragPointerId = null;
+    this.jumpJustPressed = false;
+    this.dashJustPressed = false;
+    this.empJustPressed = false;
+    this.interactJustPressed = false;
+    this.attackJustPressed = false;
+  }
+
+  public setUiBlockingInput(blocked: boolean) {
+    this.uiBlockingInput = blocked;
+    if (blocked) {
+      this.clearInputs();
+    }
+  }
+
   public pauseGame() {
     if (this.phase === 'playing') {
       this.phase = 'paused';
-      this.heldKeys.clear();
-      this.virtualAnalog.x = 0;
-      this.virtualAnalog.z = 0;
-      if (this.operative) this.operative.root.visible = true;
+      this.clearInputs();
+      if (this.operative) this.operative.bodyGroup.visible = true;
       this.pushHud(true);
     }
   }
@@ -446,9 +467,7 @@ export class GameEngine {
   public resumeGame() {
     if (this.phase === 'paused' || this.phase === 'terminal') {
       this.phase = 'playing';
-      this.heldKeys.clear();
-      this.virtualAnalog.x = 0;
-      this.virtualAnalog.z = 0;
+      this.clearInputs();
       this.pushHud(true);
     }
   }
@@ -456,10 +475,8 @@ export class GameEngine {
   public openTerminalMode(level: number) {
     this.activeLevel = level;
     this.phase = 'terminal';
-    this.heldKeys.clear();
-    this.virtualAnalog.x = 0;
-    this.virtualAnalog.z = 0;
-    if (this.operative) this.operative.root.visible = true;
+    this.clearInputs();
+    if (this.operative) this.operative.bodyGroup.visible = true;
     audio.playTerminalOpen();
     this.onOpenTerminal(level);
     this.pushHud(true);
@@ -468,7 +485,7 @@ export class GameEngine {
   public closeTerminalMode() {
     if (this.phase === 'terminal') {
       this.phase = 'playing';
-      this.heldKeys.clear();
+      this.clearInputs();
       this.pushHud(true);
     }
   }
@@ -513,35 +530,47 @@ export class GameEngine {
     if (level >= 33) {
       this.phase = 'victory';
       this.score += 2000;
+      this.clearInputs();
+      if (this.operative) this.operative.bodyGroup.visible = true;
       this.pushHud(true);
       return;
     }
 
-    if (isRemote && this.phase === 'terminal') {
-      this.activeLevel = Math.max(this.activeLevel, nextLevel);
-      this.setStatus(
-        `${solvedByName ?? 'Squad'} meretas Bandit ${String(level).padStart(2, '0')}! Gerbang terbuka.`
-      );
+    const nextSector = getSectorForLevel(nextLevel);
+
+    if (isRemote) {
+      const curSec = SECTORS.find((s) => s.id === this.currentSector);
+      if (curSec && nextLevel >= curSec.levelRange[0] && nextLevel <= curSec.levelRange[1]) {
+        this.activeLevel = Math.max(this.activeLevel, nextLevel);
+      }
+      if (this.phase === 'terminal') {
+        this.setStatus(
+          `${solvedByName ?? 'Squad'} meretas Bandit ${String(level).padStart(2, '0')}! Gerbang terbuka.`
+        );
+      } else {
+        this.setStatus(
+          `${solvedByName ?? 'Squad'} membuka Blast Gate Bandit ${String(level).padStart(2, '0')}!`
+        );
+      }
       this.pushHud(true);
       return;
     }
 
     this.activeLevel = nextLevel;
-    const nextSector = getSectorForLevel(nextLevel);
-    if (nextSector.id !== this.currentSector && !isRemote) {
+    if (nextSector.id !== this.currentSector) {
       this.phase = 'playing';
       this.buildSector(nextSector.id, nextLevel);
       this.setStatus(`Gerbang Sektor ${nextSector.id} terbuka! Melanjutkan ke Bandit ${String(nextLevel).padStart(2, '0')}.`);
     } else {
-      if (!isRemote) this.phase = 'playing';
-      const prefix = isRemote && solvedByName ? `${solvedByName} membuka ` : '';
-      this.setStatus(`${prefix}Blast Gate Bandit ${String(level).padStart(2, '0')} terbuka!`);
+      this.phase = 'playing';
+      this.setStatus(`Blast Gate Bandit ${String(level).padStart(2, '0')} terbuka!`);
     }
     this.pushHud(true);
   }
 
   public retrySector() {
     audio.unlock();
+    this.clearInputs();
     this.buildSector(this.currentSector, this.activeLevel);
     this.phase = 'playing';
     this.setStatus('Operative di-reboot ke awal sektor.');
@@ -550,8 +579,8 @@ export class GameEngine {
 
   public returnToTitle() {
     this.phase = 'title';
-    this.heldKeys.clear();
-    if (this.operative) this.operative.root.visible = true;
+    this.clearInputs();
+    if (this.operative) this.operative.bodyGroup.visible = true;
     this.pushHud(true);
   }
 
@@ -827,21 +856,24 @@ export class GameEngine {
     return { sprite, texture };
   }
 
-  private disposeRemoteActor(actor: RemotePlayerActor) {
-    this.scene.remove(actor.rig.root);
-    actor.labelTexture.dispose();
-    actor.labelSprite.material.dispose();
-    actor.rig.root.traverse((obj) => {
+  private disposeRigResources(root: THREE.Object3D) {
+    root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
       if (mesh.material) {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const m of mats) {
-          // Do not dispose shared texture pack maps; only dispose materials
           m.dispose();
         }
       }
     });
+  }
+
+  private disposeRemoteActor(actor: RemotePlayerActor) {
+    this.scene.remove(actor.rig.root);
+    actor.labelTexture.dispose();
+    actor.labelSprite.material.dispose();
+    this.disposeRigResources(actor.rig.root);
   }
 
   private disposeAllRemoteActors() {
@@ -924,6 +956,8 @@ export class GameEngine {
     this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), 0xf43f5e, 14);
     if (this.hp <= 0) {
       this.phase = 'gameover';
+      this.clearInputs();
+      if (this.operative) this.operative.bodyGroup.visible = true;
       this.pushHud(true);
     }
   }
@@ -937,6 +971,7 @@ export class GameEngine {
     dom.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -963,8 +998,8 @@ export class GameEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
-    // Do not intercept keys when typing inside Terminal input
-    if (this.phase === 'terminal') return;
+    // Do not intercept keys when typing inside Terminal input or when UI modal is open
+    if (this.phase === 'terminal' || this.uiBlockingInput) return;
     if (e.code === 'Escape') {
       if (this.phase === 'playing') this.pauseGame();
       else if (this.phase === 'paused') this.resumeGame();
@@ -1001,10 +1036,7 @@ export class GameEngine {
   };
 
   private handleBlur = () => {
-    this.heldKeys.clear();
-    this.virtualAnalog.x = 0;
-    this.virtualAnalog.z = 0;
-    this.isDragging = false;
+    this.clearInputs();
   };
 
   public updateControlSettings(next: ControlSettings) {
@@ -1019,7 +1051,7 @@ export class GameEngine {
           1.15
         );
         if (this.operative && this.phase === 'playing') {
-          this.operative.root.visible = false;
+          this.operative.bodyGroup.visible = false;
         }
       } else {
         this.camPitch = THREE.MathUtils.clamp(
@@ -1028,7 +1060,7 @@ export class GameEngine {
           1.05
         );
         if (this.operative) {
-          this.operative.root.visible = true;
+          this.operative.bodyGroup.visible = true;
         }
       }
     }
@@ -1233,8 +1265,9 @@ export class GameEngine {
 
   private handlePointerDown = (e: PointerEvent) => {
     audio.unlock();
-    if (e.button === 0 && this.phase === 'playing') {
+    if (!this.uiBlockingInput && e.button === 0 && this.phase === 'playing' && this.dragPointerId === null) {
       this.isDragging = true;
+      this.dragPointerId = e.pointerId;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
     }
@@ -1242,6 +1275,7 @@ export class GameEngine {
 
   private handlePointerMove = (e: PointerEvent) => {
     if (!this.isDragging || this.phase !== 'playing') return;
+    if (this.dragPointerId !== null && e.pointerId !== this.dragPointerId) return;
     const rawDx = e.clientX - this.lastPointerX;
     const rawDy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
@@ -1259,8 +1293,10 @@ export class GameEngine {
     );
   };
 
-  private handlePointerUp = () => {
+  private handlePointerUp = (e: PointerEvent) => {
+    if (this.dragPointerId !== null && e.pointerId !== this.dragPointerId) return;
     this.isDragging = false;
+    this.dragPointerId = null;
   };
 
   private handleWheel = (e: WheelEvent) => {
@@ -1384,7 +1420,7 @@ export class GameEngine {
 
   private updateAmbientScene(dt: number, elapsed: number) {
     if (this.operative) {
-      this.operative.root.visible = true;
+      this.operative.bodyGroup.visible = true;
     }
     if (this.phase === 'title') {
       // Atmospheric live-world camera pan on Title Screen
@@ -1396,8 +1432,9 @@ export class GameEngine {
       );
       this.camera.lookAt(0, 1.5, -14);
     } else if (this.phase === 'terminal') {
-      // Realistic human two-handed laptop hacking pose
+      // Realistic human two-handed laptop hacking pose (hide carried laptop so it doesn't clip)
       this.operative.laptopGroup.visible = true;
+      this.operative.carriedLaptop.visible = false;
       this.operative.laptopLid.rotation.x = THREE.MathUtils.damp(
         this.operative.laptopLid.rotation.x,
         -0.32,
@@ -1640,6 +1677,7 @@ export class GameEngine {
     // 5. Integrate X/Z and collide against platforms & closed Blast Gates
     const playerRadius = 0.42;
     const prevY = this.playerPos.y;
+    const prevZ = this.playerPos.z;
 
     this.playerPos.x += this.playerVel.x * dt;
     this.playerPos.z += this.playerVel.z * dt;
@@ -1667,24 +1705,33 @@ export class GameEngine {
         this.playerPos.z - playerRadius < p.maxZ;
 
       if (withinX && withinZ) {
-        if (prevY >= p.maxY - 0.18 && this.playerVel.y <= 0) {
+        if (prevY >= p.maxY - 0.24 && this.playerVel.y <= 0) {
           floorY = Math.max(floorY, p.maxY);
-        } else if (this.playerPos.y < p.maxY - 0.2) {
+        } else if (this.playerPos.y < p.maxY - 0.16) {
           // Push out horizontally along shallowest overlap
           const overlapL = Math.abs(this.playerPos.x + playerRadius - p.minX);
           const overlapR = Math.abs(p.maxX - (this.playerPos.x - playerRadius));
           const overlapF = Math.abs(this.playerPos.z + playerRadius - p.minZ);
           const overlapB = Math.abs(p.maxZ - (this.playerPos.z - playerRadius));
           const minOverlap = Math.min(overlapL, overlapR, overlapF, overlapB);
-          if (minOverlap === overlapL) this.playerPos.x = p.minX - playerRadius;
-          else if (minOverlap === overlapR) this.playerPos.x = p.maxX + playerRadius;
-          else if (minOverlap === overlapF) this.playerPos.z = p.minZ - playerRadius;
-          else this.playerPos.z = p.maxZ + playerRadius;
+          if (minOverlap === overlapL) {
+            this.playerPos.x = p.minX - playerRadius;
+            if (this.playerVel.x > 0) this.playerVel.x = 0;
+          } else if (minOverlap === overlapR) {
+            this.playerPos.x = p.maxX + playerRadius;
+            if (this.playerVel.x < 0) this.playerVel.x = 0;
+          } else if (minOverlap === overlapF) {
+            this.playerPos.z = p.minZ - playerRadius;
+            if (this.playerVel.z > 0) this.playerVel.z = 0;
+          } else {
+            this.playerPos.z = p.maxZ + playerRadius;
+            if (this.playerVel.z < 0) this.playerVel.z = 0;
+          }
         }
       }
     }
 
-    // Closed Blast Gate barrier collision
+    // Closed Blast Gate barrier collision (anti-tunneling segment check for dashes)
     for (const gate of this.world.gates) {
       const targetOpen = this.clearedLevels.has(gate.levelRequired) ? 1 : 0;
       gate.openProgress = THREE.MathUtils.damp(gate.openProgress, targetOpen, 7, dt);
@@ -1693,13 +1740,14 @@ export class GameEngine {
       gate.rig.leftDoor.position.x = -closedDoorOffset - gate.openProgress * slideDist;
       gate.rig.rightDoor.position.x = closedDoorOffset + gate.openProgress * slideDist;
 
-      if (targetOpen === 0 && Math.abs(this.playerPos.x) < gate.halfWidth + 0.4) {
-        if (Math.abs(this.playerPos.z - gate.zPos) < 0.7) {
-          if (this.playerPos.z > gate.zPos) {
-            this.playerPos.z = gate.zPos + 0.7;
-          } else {
-            this.playerPos.z = gate.zPos - 0.7;
-          }
+      if (targetOpen === 0 && Math.abs(this.playerPos.x) < gate.halfWidth + 0.42 && this.playerPos.y < 4.3) {
+        const crossedFrontToBack = prevZ >= gate.zPos && this.playerPos.z < gate.zPos + 0.72;
+        const crossedBackToFront = prevZ <= gate.zPos && this.playerPos.z > gate.zPos - 0.72;
+        const insideDoorZone = Math.abs(this.playerPos.z - gate.zPos) < 0.72;
+
+        if (insideDoorZone || crossedFrontToBack || crossedBackToFront) {
+          this.playerPos.z = prevZ >= gate.zPos ? gate.zPos + 0.72 : gate.zPos - 0.72;
+          this.playerVel.z = 0;
           if (!this.statusMessage) {
             this.setStatus(
               `Gerbang terkunci! Selesaikan Bandit ${String(gate.levelRequired).padStart(2, '0')} di Terminal Laptop [E / Tab].`
@@ -1724,6 +1772,7 @@ export class GameEngine {
 
     // 6. Animate Realistic Human Operative Rig
     this.operative.laptopGroup.visible = false;
+    this.operative.carriedLaptop.visible = true;
     this.operative.root.position.copy(this.playerPos);
     this.operative.root.rotation.y = this.playerYaw;
     this.operative.bodyGroup.scale.x = THREE.MathUtils.damp(this.operative.bodyGroup.scale.x, 1, 12, dt);
@@ -1834,10 +1883,10 @@ export class GameEngine {
       const ly = laser.baseY + Math.sin(elapsed * laser.speed + laser.phase) * laser.ampY;
       laser.mesh.position.y = ly;
       if (
-        Math.abs(this.playerPos.z - laser.zPos) < 0.45 &&
+        Math.abs(this.playerPos.z - laser.zPos) < 0.42 &&
         Math.abs(this.playerPos.x) < laser.halfSpanX &&
-        this.playerPos.y < ly + 0.25 &&
-        this.playerPos.y + 1.65 > ly - 0.25
+        this.playerPos.y + 0.08 < ly + 0.14 &&
+        this.playerPos.y + 1.54 > ly - 0.14
       ) {
         this.damagePlayer(18);
       }
@@ -1850,13 +1899,18 @@ export class GameEngine {
       drone.rig.rotorLeft.rotation.y += dt * rotorSpeed;
       drone.rig.rotorRight.rotation.y -= dt * rotorSpeed;
 
-      // Decay melee knockback velocity cleanly
+      // Decay melee knockback velocity cleanly & keep drones within arena
       if (drone.knockbackVel.lengthSq() > 0.001) {
         drone.homePos.addScaledVector(drone.knockbackVel, dt);
         drone.homePos.x = THREE.MathUtils.clamp(
           drone.homePos.x,
           -this.world.maxHalfWidth,
           this.world.maxHalfWidth
+        );
+        drone.homePos.z = THREE.MathUtils.clamp(
+          drone.homePos.z,
+          this.world.minZ + 2,
+          this.world.maxZ - 2
         );
         drone.knockbackVel.multiplyScalar(Math.exp(-8 * dt));
       }
@@ -1874,7 +1928,12 @@ export class GameEngine {
 
       if (drone.stunTimer > 0) {
         drone.stunTimer -= dt;
-        drone.rig.coreGroup.position.y = 0.85;
+        drone.rig.coreGroup.position.y = THREE.MathUtils.damp(
+          drone.rig.coreGroup.position.y,
+          0.85,
+          10,
+          dt
+        );
         if (drone.stunTimer <= 0) {
           drone.rig.stunSparkGroup.visible = false;
           drone.rig.eyeMat.color.setHex(0xef4444);
@@ -1883,7 +1942,13 @@ export class GameEngine {
         continue;
       }
 
-      drone.rig.coreGroup.position.y = 1.45 + Math.sin(elapsed * 3 + drone.phase) * 0.18;
+      const hoverTargetY = 1.45 + Math.sin(elapsed * 3 + drone.phase) * 0.18;
+      drone.rig.coreGroup.position.y = THREE.MathUtils.damp(
+        drone.rig.coreGroup.position.y,
+        hoverTargetY,
+        10,
+        dt
+      );
       const offset = Math.sin(elapsed * (drone.speed * 0.45) + drone.phase) * drone.patrolAmp;
       const dpos = drone.rig.root.position;
       if (drone.patrolAxis === 'x') {
@@ -1932,6 +1997,31 @@ export class GameEngine {
       bolt.life -= dt;
       bolt.pos.addScaledVector(bolt.vel, dt);
       bolt.mesh.position.copy(bolt.pos);
+
+      // Stop bolts at closed Blast Gates, floor, or arena limits
+      let blockedByGate = false;
+      for (const gate of this.world.gates) {
+        if (
+          !this.clearedLevels.has(gate.levelRequired) &&
+          Math.abs(bolt.pos.z - gate.zPos) < 0.65 &&
+          bolt.pos.y < 4.3
+        ) {
+          blockedByGate = true;
+          break;
+        }
+      }
+      if (
+        blockedByGate ||
+        bolt.pos.y < 0.08 ||
+        Math.abs(bolt.pos.x) > this.world.maxHalfWidth + 1 ||
+        bolt.pos.z < this.world.minZ ||
+        bolt.pos.z > this.world.maxZ
+      ) {
+        bolt.active = false;
+        bolt.mesh.visible = false;
+        continue;
+      }
+
       if (
         bolt.pos.distanceTo(
           _tempPos(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z)
@@ -1985,7 +2075,7 @@ export class GameEngine {
     // 8. Camera Tracking (First-Person Eye Mode vs Steady Locked Third-Person Orbit)
     const shakeX = (Math.random() - 0.5) * this.shakeIntensity;
     const shakeY = (Math.random() - 0.5) * this.shakeIntensity;
-    this.operative.root.visible = !isFirstPerson;
+    this.operative.bodyGroup.visible = !isFirstPerson;
 
     if (isFirstPerson) {
       const eyeX = this.playerPos.x;
@@ -2000,8 +2090,38 @@ export class GameEngine {
       );
       this.camera.lookAt(_camLookTarget);
     } else {
-      const horizDist = Math.cos(this.camPitch) * this.camDist;
-      const vertDist = Math.sin(this.camPitch) * this.camDist;
+      const targetY = this.playerPos.y + 1.35;
+      _camLookTarget.set(this.playerPos.x, targetY, this.playerPos.z);
+
+      let effDist = this.camDist;
+      const cosP = Math.cos(this.camPitch);
+      const sinP = Math.sin(this.camPitch);
+      const dirX = Math.sin(this.camYaw) * cosP;
+      const dirY = (0.45 / Math.max(1, this.camDist)) + sinP;
+      const dirZ = Math.cos(this.camYaw) * cosP;
+
+      // Prevent TPS camera from clipping behind solid Blast Gate walls
+      if (Math.abs(dirZ) > 0.05) {
+        for (const gate of this.world.gates) {
+          const wallTop = 4.1;
+          const gatePlaneZ = gate.zPos + (dirZ > 0 ? -0.68 : 0.68);
+          const t = (gatePlaneZ - this.playerPos.z) / dirZ;
+          if (t > 0.6 && t < effDist) {
+            const hitX = this.playerPos.x + dirX * t;
+            const isSolidAtHit =
+              !this.clearedLevels.has(gate.levelRequired) ||
+              Math.abs(hitX) >= gate.halfWidth;
+            if (!isSolidAtHit) continue;
+            const hitY = targetY + dirY * t;
+            if (hitY < wallTop) {
+              effDist = Math.max(1.8, t - 0.25);
+            }
+          }
+        }
+      }
+
+      const horizDist = cosP * effDist;
+      const vertDist = sinP * effDist;
       _camDesired.set(
         this.playerPos.x + Math.sin(this.camYaw) * horizDist,
         this.playerPos.y + 1.8 + vertDist,
@@ -2014,7 +2134,6 @@ export class GameEngine {
         this.camPosSmooth.y + shakeY,
         this.camPosSmooth.z
       );
-      _camLookTarget.set(this.playerPos.x, this.playerPos.y + 1.35, this.playerPos.z);
       this.camera.lookAt(_camLookTarget);
     }
 
@@ -2226,6 +2345,7 @@ export class GameEngine {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     if (this.gyroBound) {
       window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
       this.gyroBound = false;
@@ -2235,8 +2355,19 @@ export class GameEngine {
     this.resizeObserver = null;
 
     this.disposeAllRemoteActors();
+    if (this.operative) this.disposeRigResources(this.operative.root);
     if (this.world) this.world.dispose();
     if (this.textures) this.textures.dispose();
+    if (this.particles.length > 0) {
+      this.particles[0].mesh.geometry.dispose();
+      for (const p of this.particles) {
+        (p.mesh.material as THREE.Material).dispose();
+      }
+    }
+    if (this.bolts.length > 0) {
+      this.bolts[0].mesh.geometry.dispose();
+      (this.bolts[0].mesh.material as THREE.Material).dispose();
+    }
     this.dustGeo.dispose();
     this.dustMat.dispose();
     this.composer?.dispose();
