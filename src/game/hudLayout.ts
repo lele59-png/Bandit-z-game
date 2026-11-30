@@ -1,16 +1,24 @@
-import { ControlSettings, HudButtonId, HudButtonLayout } from './types';
+import { ControlSettings, HudButtonId, HudButtonLayout, MovementControlMode } from './types';
 
 export const HUD_BUTTON_IDS: HudButtonId[] = [
   'KeyW',
   'KeyA',
   'KeyS',
   'KeyD',
+  'joystick',
   'attack',
   'emp',
   'hack',
   'dash',
   'jump',
 ];
+
+export function getVisibleHudButtonIds(mode: MovementControlMode): HudButtonId[] {
+  if (mode === 'joystick') {
+    return ['joystick', 'attack', 'emp', 'hack', 'dash', 'jump'];
+  }
+  return ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'attack', 'emp', 'hack', 'dash', 'jump'];
+}
 
 export const HUD_BUTTON_META: Record<
   HudButtonId,
@@ -20,6 +28,7 @@ export const HUD_BUTTON_META: Record<
   KeyA: { label: 'KIRI (A)', title: 'Kiri (A)', group: 'move' },
   KeyS: { label: 'MUNDUR (S)', title: 'Mundur (S)', group: 'move' },
   KeyD: { label: 'KANAN (D)', title: 'Kanan (D)', group: 'move' },
+  joystick: { label: 'JOYSTICK', title: 'Joystick Analog 360°', group: 'move' },
   attack: { label: 'SERANG', title: 'Serangan Jarak Dekat (Q)', group: 'action' },
   emp: { label: 'EMP', title: 'Pulsa EMP (F)', group: 'action' },
   hack: { label: 'HACK', title: 'Buka Terminal (E)', group: 'action' },
@@ -45,7 +54,8 @@ export function getButtonScale(settings: ControlSettings, id: HudButtonId): numb
 }
 
 export function getButtonPixelSize(settings: ControlSettings, id: HudButtonId): number {
-  return Math.round(BASE_HUD_BUTTON_PX * getButtonScale(settings, id));
+  const base = id === 'joystick' ? BASE_HUD_BUTTON_PX * 2.35 : BASE_HUD_BUTTON_PX;
+  return Math.round(base * getButtonScale(settings, id));
 }
 
 export function getDefaultButtonPosition(
@@ -70,6 +80,7 @@ export function getDefaultButtonPosition(
   const dpadCx = Math.max(minLeftPct + stepX, 13);
   const dpadCy = Math.min(100 - minBotMarginPct - stepY, 72);
 
+  if (id === 'joystick') return { xPct: clampPct(dpadCx), yPct: clampPct(dpadCy) };
   if (id === 'KeyW') return { xPct: clampPct(dpadCx), yPct: clampPct(Math.max(18, dpadCy - stepY)) };
   if (id === 'KeyS') return { xPct: clampPct(dpadCx), yPct: clampPct(Math.min(94, dpadCy + stepY)) };
   if (id === 'KeyA') return { xPct: clampPct(Math.max(minLeftPct, dpadCx - stepX)), yPct: clampPct(dpadCy) };
@@ -98,7 +109,8 @@ export function resolveHudButtonLayout(
   const custom = settings.buttonLayout?.[id];
   const def = getDefaultButtonPosition(id, settings, containerW, containerH);
   const scale = getButtonScale(settings, id);
-  const sizePx = Math.round(BASE_HUD_BUTTON_PX * scale);
+  const base = id === 'joystick' ? BASE_HUD_BUTTON_PX * 2.35 : BASE_HUD_BUTTON_PX;
+  const sizePx = Math.round(base * scale);
   return {
     xPct: clampPct(typeof custom?.xPct === 'number' ? custom.xPct : def.xPct),
     yPct: clampPct(typeof custom?.yPct === 'number' ? custom.yPct : def.yPct),

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  CircleDot,
   Move,
   RotateCcw,
   Swords,
@@ -13,16 +14,16 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  HUD_BUTTON_IDS,
   HUD_BUTTON_META,
   MAX_BUTTON_SCALE,
   MIN_BUTTON_SCALE,
   clampPct,
   clampScale,
   clientPointToHudPct,
+  getVisibleHudButtonIds,
   resolveHudButtonLayout,
 } from '../game/hudLayout';
-import { ControlSettings, HudButtonId } from '../game/types';
+import { ControlSettings, HudButtonId, MovementControlMode } from '../game/types';
 
 interface HudLayoutEditorProps {
   isOpen: boolean;
@@ -67,8 +68,19 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
 
   if (!isOpen) return null;
 
+  const visibleIds = getVisibleHudButtonIds(settings.movementMode);
+  const safeSelectedId: HudButtonId = visibleIds.includes(selectedId)
+    ? selectedId
+    : visibleIds[0];
+
+  const switchMovementMode = (mode: MovementControlMode) => {
+    onChange({ ...settings, movementMode: mode });
+    if (mode === 'joystick') setSelectedId('joystick');
+    else if (selectedId === 'joystick') setSelectedId('KeyW');
+  };
+
   const selectedLayout = resolveHudButtonLayout(
-    selectedId,
+    safeSelectedId,
     settings,
     stageSize.w,
     stageSize.h
@@ -178,6 +190,7 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
     if (id === 'KeyA') return <ArrowLeft style={style} />;
     if (id === 'KeyS') return <ArrowDown style={style} />;
     if (id === 'KeyD') return <ArrowRight style={style} />;
+    if (id === 'joystick') return <CircleDot style={style} />;
     if (id === 'attack') return <Swords style={style} />;
     if (id === 'emp') return <Zap style={style} />;
     if (id === 'hack') return <Terminal style={style} />;
@@ -230,6 +243,30 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5">
+              <div className="flex items-center rounded-lg border border-slate-700 bg-slate-900 p-0.5 font-mono text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => switchMovementMode('dpad')}
+                  className={`rounded px-2 py-0.5 cursor-pointer ${
+                    settings.movementMode === 'dpad'
+                      ? 'bg-emerald-500 text-slate-950 font-bold'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  D-Pad
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMovementMode('joystick')}
+                  className={`rounded px-2 py-0.5 cursor-pointer ${
+                    settings.movementMode === 'joystick'
+                      ? 'bg-cyan-500 text-slate-950 font-bold'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  Joystick
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={handleResetLayout}
@@ -253,7 +290,7 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
             {/* Selected Button Size & Position Readout */}
             <div className="flex items-center gap-2">
               <span className="font-mono text-[10px] text-cyan-300 font-bold shrink-0">
-                {HUD_BUTTON_META[selectedId].label} ({Math.round(selectedLayout.xPct)}%,
+                {HUD_BUTTON_META[safeSelectedId].label} ({Math.round(selectedLayout.xPct)}%,
                 {Math.round(selectedLayout.yPct)}%):
               </span>
               <input
@@ -263,7 +300,7 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
                 step={0.05}
                 value={selectedLayout.scale}
                 onChange={(e) =>
-                  updateButtonLayout(selectedId, { scale: Number(e.target.value) })
+                  updateButtonLayout(safeSelectedId, { scale: Number(e.target.value) })
                 }
                 className="flex-1 accent-cyan-400 cursor-pointer"
               />
@@ -294,12 +331,13 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
         </div>
       </div>
 
-      {/* Draggable Buttons Canvas */}
-      {HUD_BUTTON_IDS.map((id) => {
+      {/* Draggable Buttons & Joystick Canvas */}
+      {visibleIds.map((id) => {
         const layout = resolveHudButtonLayout(id, settings, stageSize.w, stageSize.h);
-        const isSelected = selectedId === id;
+        const isSelected = safeSelectedId === id;
         const meta = HUD_BUTTON_META[id];
-        const fontSizePx = Math.max(9, Math.round(layout.sizePx * 0.2));
+        const isJoystick = id === 'joystick';
+        const fontSizePx = Math.max(9, Math.round(layout.sizePx * (isJoystick ? 0.12 : 0.2)));
 
         return (
           <button
@@ -317,7 +355,9 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
               transform: 'translate(-50%, -50%)',
               fontSize: fontSizePx,
             }}
-            className={`absolute z-10 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-0.5 font-mono font-bold shadow-xl cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
+            className={`absolute z-10 border-2 border-dashed flex flex-col items-center justify-center gap-0.5 font-mono font-bold shadow-xl cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
+              isJoystick ? 'rounded-full' : 'rounded-2xl'
+            } ${
               isSelected
                 ? 'border-amber-400 bg-emerald-950/90 text-amber-200 ring-2 ring-amber-400/50'
                 : meta.group === 'move'
@@ -325,9 +365,13 @@ export const HudLayoutEditor: React.FC<HudLayoutEditorProps> = ({
                 : 'border-cyan-400/80 bg-[#091824]/90 text-cyan-200'
             }`}
           >
-            {renderIcon(id, layout.sizePx)}
+            {renderIcon(id, isJoystick ? Math.round(layout.sizePx * 0.52) : layout.sizePx)}
             <span className="leading-none">
-              {meta.group === 'move' ? id.replace('Key', '') : meta.label}
+              {isJoystick
+                ? 'JOYSTICK'
+                : meta.group === 'move'
+                ? id.replace('Key', '')
+                : meta.label}
             </span>
           </button>
         );

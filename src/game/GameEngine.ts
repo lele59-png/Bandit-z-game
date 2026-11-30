@@ -138,6 +138,7 @@ export class GameEngine {
 
   // Input state
   private heldKeys = new Set<string>();
+  private virtualAnalog = { x: 0, z: 0 };
   private jumpJustPressed = false;
   private dashJustPressed = false;
   private empJustPressed = false;
@@ -427,6 +428,8 @@ export class GameEngine {
     if (this.phase === 'playing') {
       this.phase = 'paused';
       this.heldKeys.clear();
+      this.virtualAnalog.x = 0;
+      this.virtualAnalog.z = 0;
       this.pushHud(true);
     }
   }
@@ -435,6 +438,8 @@ export class GameEngine {
     if (this.phase === 'paused' || this.phase === 'terminal') {
       this.phase = 'playing';
       this.heldKeys.clear();
+      this.virtualAnalog.x = 0;
+      this.virtualAnalog.z = 0;
       this.pushHud(true);
     }
   }
@@ -443,6 +448,8 @@ export class GameEngine {
     this.activeLevel = level;
     this.phase = 'terminal';
     this.heldKeys.clear();
+    this.virtualAnalog.x = 0;
+    this.virtualAnalog.z = 0;
     audio.playTerminalOpen();
     this.onOpenTerminal(level);
     this.pushHud(true);
@@ -565,6 +572,19 @@ export class GameEngine {
     }
     if (pressed) this.heldKeys.add(code);
     else this.heldKeys.delete(code);
+  }
+
+  public setVirtualAnalog(x: number, z: number) {
+    if (Math.abs(x) > 0.01 || Math.abs(z) > 0.01) {
+      audio.unlock();
+    }
+    if (this.phase !== 'playing') {
+      this.virtualAnalog.x = 0;
+      this.virtualAnalog.z = 0;
+      return;
+    }
+    this.virtualAnalog.x = THREE.MathUtils.clamp(x, -1, 1);
+    this.virtualAnalog.z = THREE.MathUtils.clamp(z, -1, 1);
   }
 
   public triggerJump() {
@@ -971,6 +991,8 @@ export class GameEngine {
 
   private handleBlur = () => {
     this.heldKeys.clear();
+    this.virtualAnalog.x = 0;
+    this.virtualAnalog.z = 0;
     this.isDragging = false;
   };
 
@@ -1496,13 +1518,16 @@ export class GameEngine {
       }
     }
 
-    // 3. Movement vector relative to camera yaw
-    const inputX =
+    // 3. Movement vector relative to camera yaw (supports both D-pad/WASD and 360° analog joystick)
+    const keyX =
       (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight') ? 1 : 0) -
       (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft') ? 1 : 0);
-    const inputZ =
+    const keyZ =
       (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0) -
       (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0);
+
+    const inputX = keyX !== 0 ? keyX : this.virtualAnalog.x;
+    const inputZ = keyZ !== 0 ? keyZ : this.virtualAnalog.z;
 
     _forward.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
     _right.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
@@ -1510,9 +1535,11 @@ export class GameEngine {
     _moveVec.addScaledVector(_forward, -inputZ);
     _moveVec.addScaledVector(_right, inputX);
 
-    const isMoving = _moveVec.lengthSq() > 0.001;
+    const rawMag = _moveVec.length();
+    const isMoving = rawMag > 0.04;
+    const moveStrength = Math.min(1, rawMag);
     if (isMoving) {
-      _moveVec.normalize();
+      _moveVec.divideScalar(rawMag);
       const targetYaw = Math.atan2(_moveVec.x, _moveVec.z);
       // Shortest-angle lerp
       let diff = targetYaw - this.playerYaw;
@@ -1528,8 +1555,9 @@ export class GameEngine {
       this.playerVel.x = Math.sin(this.playerYaw) * dashSpeed;
       this.playerVel.z = Math.cos(this.playerYaw) * dashSpeed;
     } else if (isMoving) {
-      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _moveVec.x * baseSpeed, 14, dt);
-      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, _moveVec.z * baseSpeed, 14, dt);
+      const targetSpeed = baseSpeed * moveStrength;
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _moveVec.x * targetSpeed, 14, dt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, _moveVec.z * targetSpeed, 14, dt);
       if (this.grounded) audio.playFootstep(elapsed);
     } else {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 14, dt);

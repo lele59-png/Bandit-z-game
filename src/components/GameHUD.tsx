@@ -41,6 +41,7 @@ interface GameHUDProps {
   multiplayerRoom: RoomSnapshot | null;
   controlSettings: ControlSettings;
   graphicsSettings: GraphicsSettings;
+  isPortrait: boolean;
   isFullscreen: boolean;
   onOpenTerminal: (level: number) => void;
   onOpenMultiplayer: () => void;
@@ -53,6 +54,7 @@ interface GameHUDProps {
   onBackToMenu: () => void;
   onSelectSector: (sectorId: number) => void;
   onMoveKey: (code: MoveKey, pressed: boolean) => void;
+  onAnalogMove: (x: number, z: number) => void;
   onJump: () => void;
   onDash: () => void;
   onEmp: () => void;
@@ -60,11 +62,141 @@ interface GameHUDProps {
   onAttack: () => void;
 }
 
+interface VirtualJoystickProps {
+  xPct: number;
+  yPct: number;
+  sizePx: number;
+  isPortrait: boolean;
+  onAnalogMove: (x: number, z: number) => void;
+}
+
+const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
+  xPct,
+  yPct,
+  sizePx,
+  isPortrait,
+  onAnalogMove,
+}) => {
+  const padRef = useRef<HTMLDivElement>(null);
+  const activePointerId = useRef<number | null>(null);
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      onAnalogMove(0, 0);
+    };
+  }, [onAnalogMove]);
+
+  const updateStick = (clientX: number, clientY: number) => {
+    const el = padRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const rawDx = clientX - cx;
+    const rawDy = clientY - cy;
+    const dx = isPortrait ? rawDy : rawDx;
+    const dy = isPortrait ? -rawDx : rawDy;
+
+    const maxR = Math.max(18, sizePx * 0.34);
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(dist, maxR);
+    const nx = dist > 0.001 ? (dx / dist) * clamped : 0;
+    const ny = dist > 0.001 ? (dy / dist) * clamped : 0;
+
+    setKnob({ x: nx, y: ny });
+    const normX = nx / maxR;
+    const normZ = ny / maxR;
+    if (Math.hypot(normX, normZ) < 0.08) {
+      onAnalogMove(0, 0);
+    } else {
+      onAnalogMove(normX, normZ);
+    }
+  };
+
+  const resetStick = () => {
+    activePointerId.current = null;
+    setActive(false);
+    setKnob({ x: 0, y: 0 });
+    onAnalogMove(0, 0);
+  };
+
+  const knobSize = Math.max(26, Math.round(sizePx * 0.42));
+
+  return (
+    <div
+      ref={padRef}
+      role="slider"
+      aria-label="Joystick Gerak 360 Derajat"
+      aria-valuetext="Analog"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        activePointerId.current = e.pointerId;
+        setActive(true);
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        updateStick(e.clientX, e.clientY);
+      }}
+      onPointerMove={(e) => {
+        if (activePointerId.current !== e.pointerId) return;
+        e.preventDefault();
+        updateStick(e.clientX, e.clientY);
+      }}
+      onPointerUp={(e) => {
+        if (activePointerId.current !== e.pointerId) return;
+        e.preventDefault();
+        resetStick();
+      }}
+      onPointerCancel={(e) => {
+        if (activePointerId.current === e.pointerId) resetStick();
+      }}
+      onLostPointerCapture={() => {
+        if (activePointerId.current !== null) resetStick();
+      }}
+      style={{
+        left: `${xPct}%`,
+        top: `${yPct}%`,
+        width: sizePx,
+        height: sizePx,
+        transform: 'translate(-50%, -50%)',
+      }}
+      className={`pointer-events-auto absolute rounded-full border-2 shadow-xl touch-none select-none flex items-center justify-center transition-colors ${
+        active
+          ? 'border-emerald-400 bg-[#07151c]/88'
+          : 'border-slate-600/80 bg-[#080d14]/82'
+      }`}
+    >
+      {/* Subtle inner ring & crosshairs */}
+      <div className="pointer-events-none absolute inset-3 rounded-full border border-slate-700/60" />
+      <div className="pointer-events-none absolute w-[65%] h-px bg-slate-700/45" />
+      <div className="pointer-events-none absolute h-[65%] w-px bg-slate-700/45" />
+
+      {/* Thumbstick Puck */}
+      <div
+        style={{
+          width: knobSize,
+          height: knobSize,
+          transform: `translate(${knob.x}px, ${knob.y}px)`,
+        }}
+        className={`pointer-events-none rounded-full border-2 shadow-lg flex items-center justify-center ${
+          active
+            ? 'border-emerald-300 bg-emerald-500/90 text-slate-950'
+            : 'border-cyan-400/80 bg-slate-800/95 text-emerald-300'
+        }`}
+      >
+        <div className="w-2.5 h-2.5 rounded-full bg-current opacity-85" />
+      </div>
+    </div>
+  );
+};
+
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   multiplayerRoom,
   controlSettings,
   graphicsSettings,
+  isPortrait,
   isFullscreen,
   onOpenTerminal,
   onOpenMultiplayer,
@@ -77,6 +209,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onBackToMenu,
   onSelectSector,
   onMoveKey,
+  onAnalogMove,
   onJump,
   onDash,
   onEmp,
@@ -131,6 +264,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const layoutA = resolveHudButtonLayout('KeyA', controlSettings, hudSize.w, hudSize.h);
   const layoutS = resolveHudButtonLayout('KeyS', controlSettings, hudSize.w, hudSize.h);
   const layoutD = resolveHudButtonLayout('KeyD', controlSettings, hudSize.w, hudSize.h);
+  const layoutJoystick = resolveHudButtonLayout('joystick', controlSettings, hudSize.w, hudSize.h);
   const layoutAttack = resolveHudButtonLayout('attack', controlSettings, hudSize.w, hudSize.h);
   const layoutEmp = resolveHudButtonLayout('emp', controlSettings, hudSize.w, hudSize.h);
   const layoutHack = resolveHudButtonLayout('hack', controlSettings, hudSize.w, hudSize.h);
@@ -430,37 +564,47 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
-      {/* Independently Positioned Movement & Action Buttons */}
+      {/* Independently Positioned Movement (Joystick or D-pad) & Action Buttons */}
       {showControls && (
         <>
-          {(
-            [
-              { code: 'KeyW' as const, label: 'Maju (W)', layout: layoutW, Icon: ArrowUp },
-              { code: 'KeyA' as const, label: 'Kiri (A)', layout: layoutA, Icon: ArrowLeft },
-              { code: 'KeyS' as const, label: 'Mundur (S)', layout: layoutS, Icon: ArrowDown },
-              { code: 'KeyD' as const, label: 'Kanan (D)', layout: layoutD, Icon: ArrowRight },
-            ] as const
-          ).map(({ code, label, layout, Icon }) => {
-            const iconPx = Math.max(18, Math.round(layout.sizePx * 0.4));
-            return (
-              <button
-                key={code}
-                type="button"
-                aria-label={label}
-                style={{
-                  left: `${layout.xPct}%`,
-                  top: `${layout.yPct}%`,
-                  width: layout.sizePx,
-                  height: layout.sizePx,
-                  transform: 'translate(-50%, -50%)',
-                }}
-                className={dpadBaseClass}
-                {...makeHoldHandlers(code)}
-              >
-                <Icon style={{ width: iconPx, height: iconPx }} />
-              </button>
-            );
-          })}
+          {controlSettings.movementMode === 'joystick' ? (
+            <VirtualJoystick
+              xPct={layoutJoystick.xPct}
+              yPct={layoutJoystick.yPct}
+              sizePx={layoutJoystick.sizePx}
+              isPortrait={isPortrait}
+              onAnalogMove={onAnalogMove}
+            />
+          ) : (
+            (
+              [
+                { code: 'KeyW' as const, label: 'Maju (W)', layout: layoutW, Icon: ArrowUp },
+                { code: 'KeyA' as const, label: 'Kiri (A)', layout: layoutA, Icon: ArrowLeft },
+                { code: 'KeyS' as const, label: 'Mundur (S)', layout: layoutS, Icon: ArrowDown },
+                { code: 'KeyD' as const, label: 'Kanan (D)', layout: layoutD, Icon: ArrowRight },
+              ] as const
+            ).map(({ code, label, layout, Icon }) => {
+              const iconPx = Math.max(18, Math.round(layout.sizePx * 0.4));
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-label={label}
+                  style={{
+                    left: `${layout.xPct}%`,
+                    top: `${layout.yPct}%`,
+                    width: layout.sizePx,
+                    height: layout.sizePx,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className={dpadBaseClass}
+                  {...makeHoldHandlers(code)}
+                >
+                  <Icon style={{ width: iconPx, height: iconPx }} />
+                </button>
+              );
+            })
+          )}
 
           <button
             type="button"

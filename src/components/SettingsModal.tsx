@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  CircleDot,
   Compass,
   Crosshair,
   Eye,
@@ -24,7 +25,6 @@ import {
 } from 'lucide-react';
 import {
   BASE_HUD_BUTTON_PX,
-  HUD_BUTTON_IDS,
   HUD_BUTTON_META,
   MAX_BUTTON_SCALE,
   MIN_BUTTON_SCALE,
@@ -32,6 +32,7 @@ import {
   clampScale,
   clientPointToHudPct,
   getDefaultButtonPosition,
+  getVisibleHudButtonIds,
   resolveHudButtonLayout,
 } from '../game/hudLayout';
 import {
@@ -43,6 +44,7 @@ import {
   GraphicsPreset,
   GraphicsSettings,
   HudButtonId,
+  MovementControlMode,
   ShadowQuality,
   ViewDistanceOption,
 } from '../game/types';
@@ -221,6 +223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (id === 'KeyA') return <ArrowLeft style={style} />;
     if (id === 'KeyS') return <ArrowDown style={style} />;
     if (id === 'KeyD') return <ArrowRight style={style} />;
+    if (id === 'joystick') return <CircleDot style={style} />;
     if (id === 'attack') return <Swords style={style} />;
     if (id === 'emp') return <Zap style={style} />;
     if (id === 'hack') return <Terminal style={style} />;
@@ -228,8 +231,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return <ArrowUp style={style} />;
   };
 
-  const selectedLayout = resolveHudButtonLayout(selectedBtn, settings, 800, 420);
-  const selectedDefault = getDefaultButtonPosition(selectedBtn, settings, 800, 420);
+  const visibleButtonIds = getVisibleHudButtonIds(settings.movementMode);
+  const safeSelectedBtn: HudButtonId = visibleButtonIds.includes(selectedBtn)
+    ? selectedBtn
+    : visibleButtonIds[0];
+
+  const switchMovementMode = (mode: MovementControlMode) => {
+    onChange({ ...settings, movementMode: mode });
+    if (mode === 'joystick') {
+      setSelectedBtn('joystick');
+    } else if (selectedBtn === 'joystick') {
+      setSelectedBtn('KeyW');
+    }
+  };
+
+  const selectedLayout = resolveHudButtonLayout(safeSelectedBtn, settings, 800, 420);
+  const selectedDefault = getDefaultButtonPosition(safeSelectedBtn, settings, 800, 420);
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#04070c]/90 p-2.5 sm:p-4">
@@ -624,13 +641,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ) : activeTab === 'general' ? (
           /* Tab 1: General Size, Sensitivity & Gyro */
           <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Left Column: Button Size + Touch/Mouse Sensitivity */}
+            {/* Left Column: Movement Mode + Button Size + Touch/Mouse Sensitivity */}
             <div className="space-y-4">
+              {/* Movement Control Mode: D-Pad vs 360° Analog Joystick */}
+              <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-cyan-400">
+                    <CircleDot className="w-4 h-4" /> TIPE KONTROL GERAK
+                  </span>
+                  <span className="font-mono text-[10px] font-bold uppercase text-emerald-300">
+                    {settings.movementMode === 'joystick' ? 'Joystick 360°' : 'Tombol D-Pad'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+                  <button
+                    type="button"
+                    onClick={() => switchMovementMode('dpad')}
+                    className={`rounded-lg border px-3 py-2 text-left cursor-pointer transition-colors ${
+                      settings.movementMode === 'dpad'
+                        ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Tombol D-Pad</div>
+                    <div className="text-[10px] text-slate-400">Tombol W / A / S / D</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMovementMode('joystick')}
+                    className={`rounded-lg border px-3 py-2 text-left cursor-pointer transition-colors ${
+                      settings.movementMode === 'joystick'
+                        ? 'border-cyan-400 bg-cyan-950/70 text-cyan-200'
+                        : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Joystick Analog</div>
+                    <div className="text-[10px] text-slate-400">Stik bebas 360°</div>
+                  </button>
+                </div>
+              </div>
+
               {/* Movement Button Size */}
               <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3.5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-emerald-400">
-                    <Gamepad2 className="w-4 h-4" /> BESAR TOMBOL GERAK
+                    <Gamepad2 className="w-4 h-4" /> BESAR TOMBOL / JOYSTICK
                   </span>
                   <span className="font-mono text-xs font-bold text-slate-100 tabular-nums">
                     {buttonScalePct}%
@@ -693,12 +749,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="font-mono text-[11px] text-slate-400">
                     Pratinjau ({previewBtnSize}px):
                   </span>
-                  <div
-                    style={{ width: previewBtnSize, height: previewBtnSize }}
-                    className="rounded-xl border border-emerald-500/70 bg-[#0b1520] text-emerald-300 font-mono text-xs font-bold flex items-center justify-center transition-all"
-                  >
-                    W
-                  </div>
+                  {settings.movementMode === 'joystick' ? (
+                    <div
+                      style={{
+                        width: Math.min(92, Math.round(previewBtnSize * 1.15)),
+                        height: Math.min(92, Math.round(previewBtnSize * 1.15)),
+                      }}
+                      className="rounded-full border-2 border-cyan-500/70 bg-[#0b1520] flex items-center justify-center transition-all"
+                    >
+                      <div className="w-5 h-5 rounded-full border border-emerald-400 bg-emerald-500/40" />
+                    </div>
+                  ) : (
+                    <div
+                      style={{ width: previewBtnSize, height: previewBtnSize }}
+                      className="rounded-xl border border-emerald-500/70 bg-[#0b1520] text-emerald-300 font-mono text-xs font-bold flex items-center justify-center transition-all"
+                    >
+                      W
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -871,11 +939,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-16 h-6 rounded border border-emerald-800/40 bg-emerald-950/30" />
                 <div className="pointer-events-none absolute top-2 right-2 w-20 h-5 rounded border border-slate-700/50 bg-slate-900/40" />
 
-                {HUD_BUTTON_IDS.map((id) => {
+                {visibleButtonIds.map((id) => {
                   const lay = resolveHudButtonLayout(id, settings, 800, 420);
-                  const isSel = selectedBtn === id;
+                  const isSel = safeSelectedBtn === id;
                   const meta = HUD_BUTTON_META[id];
                   const miniPx = Math.max(20, Math.round(lay.sizePx * 0.48));
+                  const isJoystick = id === 'joystick';
 
                   return (
                     <button
@@ -891,9 +960,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         width: miniPx,
                         height: miniPx,
                         transform: 'translate(-50%, -50%)',
-                        fontSize: Math.max(7, Math.round(miniPx * 0.22)),
+                        fontSize: Math.max(7, Math.round(miniPx * (isJoystick ? 0.14 : 0.22))),
                       }}
-                      className={`absolute rounded-lg border-2 flex flex-col items-center justify-center font-mono font-bold shadow-lg cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
+                      className={`absolute border-2 flex flex-col items-center justify-center font-mono font-bold shadow-lg cursor-grab active:cursor-grabbing touch-none select-none transition-colors ${
+                        isJoystick ? 'rounded-full' : 'rounded-lg'
+                      } ${
                         isSel
                           ? 'z-20 border-amber-400 bg-emerald-900/95 text-amber-200 ring-2 ring-amber-400/50'
                           : meta.group === 'move'
@@ -901,9 +972,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           : 'z-10 border-cyan-500/80 bg-[#091824]/90 text-cyan-200'
                       }`}
                     >
-                      {renderMiniIcon(id, miniPx)}
+                      {renderMiniIcon(id, isJoystick ? Math.round(miniPx * 0.55) : miniPx)}
                       <span className="leading-none">
-                        {meta.group === 'move' ? id.replace('Key', '') : meta.label}
+                        {isJoystick
+                          ? 'STICK'
+                          : meta.group === 'move'
+                          ? id.replace('Key', '')
+                          : meta.label}
                       </span>
                     </button>
                   );
@@ -918,14 +993,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* Right 5 cols: Button Picker + X/Y/Size Sliders */}
             <div className="sm:col-span-5 flex flex-col gap-2.5">
               <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3 space-y-2.5">
-                <div className="font-mono text-[11px] font-bold text-emerald-400">
-                  PILIH TOMBOL UNTUK DIATUR
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-bold text-emerald-400">
+                    PILIH KONTROL
+                  </span>
+                  <div className="flex items-center gap-1 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => switchMovementMode('dpad')}
+                      className={`rounded border px-2 py-0.5 cursor-pointer ${
+                        settings.movementMode === 'dpad'
+                          ? 'border-emerald-400 bg-emerald-500 text-slate-950 font-bold'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      D-Pad
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchMovementMode('joystick')}
+                      className={`rounded border px-2 py-0.5 cursor-pointer ${
+                        settings.movementMode === 'joystick'
+                          ? 'border-cyan-400 bg-cyan-500 text-slate-950 font-bold'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      Joystick
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {HUD_BUTTON_IDS.map((id) => {
-                    const active = selectedBtn === id;
+                  {visibleButtonIds.map((id) => {
+                    const active = safeSelectedBtn === id;
                     const shortName =
-                      HUD_BUTTON_META[id].group === 'move'
+                      id === 'joystick'
+                        ? 'STICK'
+                        : HUD_BUTTON_META[id].group === 'move'
                         ? id.replace('Key', '')
                         : HUD_BUTTON_META[id].label;
                     return (
@@ -949,11 +1052,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="rounded-lg border border-slate-800 bg-[#050a10] p-3 space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                   <span className="font-mono text-xs font-bold text-amber-300">
-                    {HUD_BUTTON_META[selectedBtn].label}
+                    {HUD_BUTTON_META[safeSelectedBtn].label}
                   </span>
                   <button
                     type="button"
-                    onClick={() => resetSingleButton(selectedBtn)}
+                    onClick={() => resetSingleButton(safeSelectedBtn)}
                     className="font-mono text-[10px] text-slate-400 hover:text-emerald-300 underline cursor-pointer"
                   >
                     Reset Tombol Ini
@@ -975,7 +1078,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.5}
                     value={selectedLayout.xPct}
                     onChange={(e) =>
-                      updateSingleButton(selectedBtn, { xPct: Number(e.target.value) })
+                      updateSingleButton(safeSelectedBtn, { xPct: Number(e.target.value) })
                     }
                     className="w-full accent-cyan-400 cursor-pointer"
                   />
@@ -996,7 +1099,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.5}
                     value={selectedLayout.yPct}
                     onChange={(e) =>
-                      updateSingleButton(selectedBtn, { yPct: Number(e.target.value) })
+                      updateSingleButton(safeSelectedBtn, { yPct: Number(e.target.value) })
                     }
                     className="w-full accent-cyan-400 cursor-pointer"
                   />
@@ -1005,7 +1108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Individual Size */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span className="text-slate-300">Besar Tombol Ini</span>
+                    <span className="text-slate-300">Besar Kontrol Ini</span>
                     <span className="text-emerald-300 font-bold tabular-nums">
                       {Math.round(selectedLayout.scale * 100)}% ({selectedLayout.sizePx}px)
                     </span>
@@ -1017,7 +1120,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.05}
                     value={selectedLayout.scale}
                     onChange={(e) =>
-                      updateSingleButton(selectedBtn, { scale: Number(e.target.value) })
+                      updateSingleButton(safeSelectedBtn, { scale: Number(e.target.value) })
                     }
                     className="w-full accent-emerald-400 cursor-pointer"
                   />

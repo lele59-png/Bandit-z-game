@@ -156,11 +156,14 @@ export interface NetworkInfo {
   urls: string[];
 }
 
+export type MovementControlMode = 'dpad' | 'joystick';
+
 export type HudButtonId =
   | 'KeyW'
   | 'KeyA'
   | 'KeyS'
   | 'KeyD'
+  | 'joystick'
   | 'emp'
   | 'hack'
   | 'dash'
@@ -174,6 +177,7 @@ export interface HudButtonLayout {
 }
 
 export interface ControlSettings {
+  movementMode: MovementControlMode;
   buttonScale: number;
   lookSensitivity: number;
   gyroEnabled: boolean;
@@ -183,6 +187,7 @@ export interface ControlSettings {
 }
 
 export const DEFAULT_CONTROL_SETTINGS: ControlSettings = {
+  movementMode: 'dpad',
   buttonScale: 1.0,
   lookSensitivity: 1.0,
   gyroEnabled: false,

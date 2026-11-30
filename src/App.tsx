@@ -86,6 +86,8 @@ function loadSavedControlSettings(): ControlSettings {
         }
       }
       return {
+        movementMode:
+          parsed.movementMode === 'joystick' ? 'joystick' : 'dpad',
         buttonScale:
           typeof parsed.buttonScale === 'number'
             ? clampScale(parsed.buttonScale)
@@ -290,6 +292,7 @@ export default function App() {
       // Ignore
     }
     engineRef.current?.updateControlSettings(controlSettings);
+    engineRef.current?.setVirtualAnalog(0, 0);
   }, [controlSettings]);
 
   useEffect(() => {
@@ -501,6 +504,10 @@ export default function App() {
     []
   );
 
+  const handleAnalogMove = useCallback((x: number, z: number) => {
+    engineRef.current?.setVirtualAnalog(x, z);
+  }, []);
+
   const handleJump = useCallback(() => {
     engineRef.current?.triggerJump();
   }, []);
@@ -610,6 +617,7 @@ export default function App() {
             multiplayerRoom={room}
             controlSettings={controlSettings}
             graphicsSettings={graphicsSettings}
+            isPortrait={isPortrait}
             isFullscreen={isFullscreen}
             onOpenTerminal={handleOpenTerminal}
             onOpenMultiplayer={handleOpenMultiplayer}
@@ -622,6 +630,7 @@ export default function App() {
             onBackToMenu={handleReturnTitle}
             onSelectSector={handleSelectSector}
             onMoveKey={handleMoveKey}
+            onAnalogMove={handleAnalogMove}
             onJump={handleJump}
             onDash={handleDash}
             onEmp={handleEmp}
