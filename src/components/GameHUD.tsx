@@ -3,16 +3,19 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bomb,
   ChevronDown,
   ChevronUp,
   Crosshair,
   Eye,
+  EyeOff,
   Gamepad2,
   Laptop,
   Maximize2,
   Minimize2,
   Move,
   Pause,
+  Radio,
   Settings,
   Shield,
   Swords,
@@ -63,6 +66,9 @@ interface GameHUDProps {
   onEmp: () => void;
   onInteract: () => void;
   onAttack: () => void;
+  onUseJammer: () => void;
+  onUseDestroyer: () => void;
+  onUseRemoteHack: () => void;
 }
 
 interface VirtualJoystickProps {
@@ -219,6 +225,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onEmp,
   onInteract,
   onAttack,
+  onUseJammer,
+  onUseDestroyer,
+  onUseRemoteHack,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [showControls, setShowControls] = useState(true);
@@ -433,17 +442,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </span>
           </button>
 
-          <button
-            onClick={() =>
-              onOpenTerminal(
-                hud.nearbyNodeLevel !== null ? hud.nearbyNodeLevel : hud.activeLevel
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/70 bg-[#071812]/92 hover:bg-emerald-900/80 px-3 py-2 text-xs font-mono font-bold text-emerald-300 shadow-lg cursor-pointer transition-colors"
-          >
-            <Laptop className="w-4 h-4" />
-            <span className="hidden sm:inline">LAPTOP [TAB]</span>
-          </button>
+          {hud.nearbyNodeLevel !== null && (
+            <button
+              onClick={() => onOpenTerminal(hud.nearbyNodeLevel!)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/80 bg-[#071812]/95 hover:bg-emerald-900/80 px-3 py-2 text-xs font-mono font-bold text-emerald-300 shadow-lg cursor-pointer transition-colors"
+            >
+              <Laptop className="w-4 h-4" />
+              <span className="hidden sm:inline">LAPTOP [TAB]</span>
+            </button>
+          )}
 
           {controlSettings.gyroEnabled && (
             <button
@@ -553,6 +560,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Bottom-Center: Contextual Prompt + Collapsible Sector Dock */}
       <div className="flex items-end justify-center pointer-events-none">
         <div className="flex flex-col items-center gap-1.5 max-w-full">
+          {(hud.jammerTimeLeft ?? 0) > 0 && (
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400/75 bg-purple-950/90 px-3 py-1 text-[11px] font-mono font-bold text-purple-200 shadow-lg">
+              <EyeOff className="w-3.5 h-3.5 text-purple-300" />
+              <span>
+                JAMMER AKTIF {(hud.jammerTimeLeft ?? 0).toFixed(1)}s · DRONE TIDAK MENDETEKSI
+              </span>
+            </div>
+          )}
+
           {(hud.nearbyNodeLevel !== null || hud.statusMessage) && (
             <div className="rounded-lg border border-emerald-500/60 bg-[#07120e]/95 px-3.5 py-1.5 text-xs font-mono text-emerald-200 shadow-lg text-center">
               {hud.nearbyNodeLevel !== null ? (
@@ -566,6 +582,87 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
             </div>
           )}
+
+          {/* Power Items Bar: Jammer Drone, Penghancur Drone, Hack Dari Jauh */}
+          <div className="pointer-events-auto flex items-center justify-center gap-1.5">
+            {(() => {
+              const jammerCount = hud.items?.jammer ?? 0;
+              const destroyerCount = hud.items?.destroyer ?? 0;
+              const remoteHackCount = hud.items?.remoteHack ?? 0;
+              const jammerActive = (hud.jammerTimeLeft ?? 0) > 0;
+              return (
+                <>
+                  <button
+                    type="button"
+                    disabled={jammerCount <= 0}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onUseJammer();
+                    }}
+                    title="Jammer Drone [1] — Sembunyi dari deteksi drone selama 10 detik"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold shadow-lg touch-none select-none transition-colors ${
+                      jammerActive
+                        ? 'border-purple-400 bg-purple-600 text-slate-950 cursor-pointer'
+                        : jammerCount > 0
+                        ? 'border-purple-500/75 bg-purple-950/90 hover:bg-purple-900 text-purple-200 cursor-pointer'
+                        : 'border-slate-800 bg-[#080d14]/75 text-slate-600 cursor-not-allowed'
+                    }`}
+                  >
+                    <EyeOff className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">JAMMER</span>
+                    <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] tabular-nums">
+                      {jammerActive ? `${Math.ceil(hud.jammerTimeLeft ?? 0)}s` : `x${jammerCount}`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={destroyerCount <= 0}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onUseDestroyer();
+                    }}
+                    title="Penghancur Drone [2] — Hancurkan drone aktif di sekitar serta merta"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold shadow-lg touch-none select-none transition-colors ${
+                      destroyerCount > 0
+                        ? 'border-orange-500/80 bg-orange-950/90 hover:bg-orange-900 text-orange-200 cursor-pointer'
+                        : 'border-slate-800 bg-[#080d14]/75 text-slate-600 cursor-not-allowed'
+                    }`}
+                  >
+                    <Bomb className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">HANCUR</span>
+                    <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] tabular-nums">
+                      x{destroyerCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={remoteHackCount <= 0}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onUseRemoteHack();
+                    }}
+                    title="Hack Dari Jauh [3] — Buka terminal komputer target tanpa perlu mendekat"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-bold shadow-lg touch-none select-none transition-colors ${
+                      remoteHackCount > 0
+                        ? 'border-amber-400/80 bg-amber-950/90 hover:bg-amber-900 text-amber-200 cursor-pointer'
+                        : 'border-slate-800 bg-[#080d14]/75 text-slate-600 cursor-not-allowed'
+                    }`}
+                  >
+                    <Radio className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">HACK JAUH</span>
+                    <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] tabular-nums">
+                      x{remoteHackCount}
+                    </span>
+                  </button>
+                </>
+              );
+            })()}
+          </div>
 
           <div className="pointer-events-auto flex flex-col items-center max-w-full">
             <button
@@ -728,36 +825,34 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <span className="leading-none">EMP</span>
           </button>
 
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onInteract();
-            }}
-            style={{
-              left: `${layoutHack.xPct}%`,
-              top: `${layoutHack.yPct}%`,
-              width: layoutHack.sizePx,
-              height: layoutHack.sizePx,
-              transform: 'translate(-50%, -50%)',
-              fontSize: Math.max(9, Math.round(layoutHack.sizePx * 0.2)),
-            }}
-            className={`pointer-events-auto absolute rounded-2xl border font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors ${
-              hud.nearbyNodeLevel !== null
-                ? 'border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-slate-950'
-                : 'border-emerald-700/70 bg-[#071812]/90 hover:bg-emerald-900/70 text-emerald-300'
-            }`}
-            title="Buka Terminal Laptop (E)"
-          >
-            <Terminal
-              style={{
-                width: Math.max(14, Math.round(layoutHack.sizePx * 0.34)),
-                height: Math.max(14, Math.round(layoutHack.sizePx * 0.34)),
+          {hud.nearbyNodeLevel !== null && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onInteract();
               }}
-            />
-            <span className="leading-none">HACK</span>
-          </button>
+              style={{
+                left: `${layoutHack.xPct}%`,
+                top: `${layoutHack.yPct}%`,
+                width: layoutHack.sizePx,
+                height: layoutHack.sizePx,
+                transform: 'translate(-50%, -50%)',
+                fontSize: Math.max(9, Math.round(layoutHack.sizePx * 0.2)),
+              }}
+              className="pointer-events-auto absolute rounded-2xl border border-emerald-400 bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-mono font-bold flex flex-col items-center justify-center gap-0.5 shadow-lg touch-none select-none cursor-pointer transition-colors"
+              title="Buka Terminal Laptop (E)"
+            >
+              <Terminal
+                style={{
+                  width: Math.max(14, Math.round(layoutHack.sizePx * 0.34)),
+                  height: Math.max(14, Math.round(layoutHack.sizePx * 0.34)),
+                }}
+              />
+              <span className="leading-none">HACK</span>
+            </button>
+          )}
 
           <button
             type="button"

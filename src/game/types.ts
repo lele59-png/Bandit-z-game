@@ -66,6 +66,14 @@ export interface BanditLevel {
     | 'final_core';
 }
 
+export type PickupKind = 'shield' | 'emp' | 'jammer' | 'destroyer' | 'remote_hack';
+
+export interface PowerItemInventory {
+  jammer: number;
+  destroyer: number;
+  remoteHack: number;
+}
+
 export interface MinimapSnapshot {
   arenaHalfW: number;
   minZ: number;
@@ -78,7 +86,7 @@ export interface MinimapSnapshot {
   gates: { z: number; halfWidth: number; open: boolean }[];
   drones: { x: number; z: number; stunned: boolean }[];
   lasers: { z: number; halfSpanX: number; disabled: boolean }[];
-  pickups: { x: number; z: number; kind: 'emp' | 'shield' }[];
+  pickups: { x: number; z: number; kind: PickupKind }[];
   teammates: { x: number; z: number; name: string; colorHex: number }[];
 }
 
@@ -99,6 +107,8 @@ export interface HudSnapshot {
   nearbyGateBlocked: boolean;
   statusMessage: string;
   muted: boolean;
+  jammerTimeLeft?: number;
+  items?: PowerItemInventory;
   fps?: number;
   minimap?: MinimapSnapshot;
 }

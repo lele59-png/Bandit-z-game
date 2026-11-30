@@ -1051,7 +1051,10 @@ export interface PickupRig {
   ring: THREE.Mesh;
 }
 
-export function createPickupModel(colorHex: number): PickupRig {
+export function createPickupModel(
+  colorHex: number,
+  kind: 'shield' | 'emp' | 'jammer' | 'destroyer' | 'remote_hack' = 'emp'
+): PickupRig {
   const root = new THREE.Group();
 
   const pedestal = new THREE.Mesh(
@@ -1075,8 +1078,19 @@ export function createPickupModel(colorHex: number): PickupRig {
   emitterRing.position.y = 0.16;
   root.add(emitterRing);
 
+  const coreGeo: THREE.BufferGeometry =
+    kind === 'jammer'
+      ? new THREE.CylinderGeometry(0.14, 0.24, 0.5, 6)
+      : kind === 'destroyer'
+      ? new THREE.IcosahedronGeometry(0.27, 0)
+      : kind === 'remote_hack'
+      ? new THREE.BoxGeometry(0.34, 0.24, 0.22)
+      : kind === 'shield'
+      ? new THREE.DodecahedronGeometry(0.26, 0)
+      : new THREE.OctahedronGeometry(0.28, 0);
+
   const crystal = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.28, 0),
+    coreGeo,
     new THREE.MeshPhysicalMaterial({
       color: colorHex,
       emissive: colorHex,
@@ -1089,6 +1103,30 @@ export function createPickupModel(colorHex: number): PickupRig {
   );
   crystal.position.y = 0.85;
   root.add(crystal);
+
+  // Add subtle thematic detail attached to the rotating core
+  if (kind === 'remote_hack') {
+    const antenna = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.028, 0.32, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfef3c7 })
+    );
+    antenna.position.set(0.1, 0.24, 0);
+    crystal.add(antenna);
+  } else if (kind === 'jammer') {
+    const waveRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.018, 8, 22),
+      new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true, opacity: 0.75 })
+    );
+    waveRing.rotation.x = Math.PI / 3;
+    crystal.add(waveRing);
+  } else if (kind === 'destroyer') {
+    const warheadTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.14, 0.26, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    warheadTip.position.y = 0.28;
+    crystal.add(warheadTip);
+  }
 
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.44, 0.024, 10, 28),

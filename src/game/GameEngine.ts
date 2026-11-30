@@ -15,6 +15,7 @@ import {
   GamePhase,
   GraphicsSettings,
   HudSnapshot,
+  PowerItemInventory,
   RemotePlayerState,
 } from './types';
 import { BuiltSectorWorld, buildSectorWorld } from './worldBuilder';
@@ -40,6 +41,7 @@ interface DroneBolt {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   life: number;
+  damage: number;
   mesh: THREE.Mesh;
 }
 
@@ -123,6 +125,12 @@ export class GameEngine {
   private maxHp = 100;
   private empCharge = 100;
   private maxEmpCharge = 100;
+  private jammerTimer = 0;
+  private powerItems: PowerItemInventory = {
+    jammer: 1,
+    destroyer: 1,
+    remoteHack: 1,
+  };
   private statusMessage = '';
   private statusTimer = 0;
 
@@ -322,6 +330,7 @@ export class GameEngine {
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         life: 0,
+        damage: 14,
         mesh,
       });
     }
@@ -410,12 +419,19 @@ export class GameEngine {
 
     this.hp = this.maxHp;
     this.empCharge = this.maxEmpCharge;
+    this.jammerTimer = 0;
   }
 
   public startNewGame() {
     audio.unlock();
     this.hp = this.maxHp;
     this.empCharge = this.maxEmpCharge;
+    this.jammerTimer = 0;
+    this.powerItems = {
+      jammer: Math.max(1, this.powerItems.jammer),
+      destroyer: Math.max(1, this.powerItems.destroyer),
+      remoteHack: Math.max(1, this.powerItems.remoteHack),
+    };
     this.phase = 'playing';
     this.buildSector(getSectorForLevel(this.activeLevel).id, this.activeLevel);
     this.setStatus(`Infiltrasi Sektor 0${this.currentSector} dimulai! Dekati Server Node Bandit ${String(this.activeLevel).padStart(2, '0')}.`);
@@ -472,13 +488,29 @@ export class GameEngine {
     }
   }
 
-  public openTerminalMode(level: number) {
-    this.activeLevel = level;
+  public openTerminalMode(level?: number, allowRemote = false) {
+    const nearby = this.findNearbyTerminalLevel(4.2);
+    if (!allowRemote && nearby === null) {
+      audio.playError();
+      this.setStatus('Harus dekat dengan komputer terminal untuk melakukan hack!');
+      this.pushHud(true);
+      return;
+    }
+    const targetLevel =
+      allowRemote
+        ? level ?? this.activeLevel
+        : level !== undefined &&
+          this.world?.terminals.some(
+            (t) => t.level === level && t.position.distanceTo(this.playerPos) < 4.2
+          )
+        ? level
+        : (nearby ?? this.activeLevel);
+    this.activeLevel = targetLevel;
     this.phase = 'terminal';
     this.clearInputs();
     if (this.operative) this.operative.bodyGroup.visible = true;
     audio.playTerminalOpen();
-    this.onOpenTerminal(level);
+    this.onOpenTerminal(targetLevel);
     this.pushHud(true);
   }
 
@@ -571,6 +603,12 @@ export class GameEngine {
   public retrySector() {
     audio.unlock();
     this.clearInputs();
+    this.jammerTimer = 0;
+    this.powerItems = {
+      jammer: Math.max(1, this.powerItems.jammer),
+      destroyer: Math.max(1, this.powerItems.destroyer),
+      remoteHack: Math.max(1, this.powerItems.remoteHack),
+    };
     this.buildSector(this.currentSector, this.activeLevel);
     this.phase = 'playing';
     this.setStatus('Operative di-reboot ke awal sektor.');
@@ -594,6 +632,8 @@ export class GameEngine {
     this.clearedLevels.clear();
     this.score = 0;
     this.activeLevel = 0;
+    this.jammerTimer = 0;
+    this.powerItems = { jammer: 1, destroyer: 1, remoteHack: 1 };
     this.buildSector(1, 0);
     this.phase = 'title';
     this.pushHud(true);
@@ -652,6 +692,103 @@ export class GameEngine {
     if (this.phase === 'playing') this.attackJustPressed = true;
   }
 
+  public triggerJammerItem() {
+    audio.unlock();
+    if (this.phase !== 'playing') return;
+    if (this.jammerTimer > 0) {
+      this.setStatus(`Jammer Drone masih aktif (${Math.ceil(this.jammerTimer)} detik tersisa).`);
+      this.pushHud(true);
+      return;
+    }
+    if (this.powerItems.jammer <= 0) {
+      audio.playError();
+      this.setStatus('Item Jammer Drone habis! Ambil item ungu di arena.');
+      this.pushHud(true);
+      return;
+    }
+    this.powerItems.jammer -= 1;
+    this.jammerTimer = 10.0;
+    audio.playJammerActivate();
+    this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 1, 0)), 0xa855f7, 16);
+    if (this.world) {
+      for (const drone of this.world.drones) {
+        if (drone.destroyed) continue;
+        drone.windupTimer = 0;
+        drone.rig.eyeMat.color.setHex(0x818cf8);
+        drone.rig.eyeMat.emissive.setHex(0x6366f1);
+      }
+    }
+    this.setStatus('Jammer Drone aktif 10 detik — Drone tidak dapat mendeteksi kamu!');
+    this.pushHud(true);
+  }
+
+  public triggerDestroyerItem() {
+    audio.unlock();
+    if (this.phase !== 'playing' || !this.world) return;
+    if (this.powerItems.destroyer <= 0) {
+      audio.playError();
+      this.setStatus('Item Penghancur Drone habis! Ambil item oranye di arena.');
+      this.pushHud(true);
+      return;
+    }
+
+    let destroyedCount = 0;
+    for (const drone of this.world.drones) {
+      if (drone.destroyed) continue;
+      const dpos = drone.rig.root.position;
+      if (dpos.distanceTo(this.playerPos) <= 28.0) {
+        drone.hp = 0;
+        drone.destroyed = true;
+        drone.rig.root.visible = false;
+        destroyedCount++;
+        this.score += 120;
+        this.spawnBurst(
+          _tempPos(dpos.x, dpos.y + 1.35, dpos.z).clone(),
+          0xf97316,
+          14
+        );
+        this.spawnBurst(
+          _tempPos(dpos.x, dpos.y + 1.35, dpos.z).clone(),
+          0xfbbf24,
+          8
+        );
+      }
+    }
+
+    if (destroyedCount === 0) {
+      audio.playError();
+      this.setStatus('Tidak ada Sentinel Drone aktif dalam jangkauan (28m)!');
+      this.pushHud(true);
+      return;
+    }
+
+    this.powerItems.destroyer -= 1;
+    this.hitstopTimer = 0.05;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
+    audio.playDroneDestroyer();
+    this.setStatus(
+      `Penghancur Drone menghancurkan ${destroyedCount} Sentinel Drone serta merta! (+${destroyedCount * 120} Skor)`
+    );
+    this.pushHud(true);
+  }
+
+  public triggerRemoteHackItem() {
+    audio.unlock();
+    if (this.phase !== 'playing') return;
+    if (this.powerItems.remoteHack <= 0) {
+      audio.playError();
+      this.setStatus('Item Hack Dari Jauh habis! Ambil item emas di arena.');
+      this.pushHud(true);
+      return;
+    }
+    const nextUncleared = this.world?.terminals.find((t) => !t.cleared)?.level;
+    const targetLevel = nextUncleared ?? this.activeLevel;
+    this.powerItems.remoteHack -= 1;
+    audio.playRemoteHack();
+    this.setStatus(`Uplink Hack Jarak Jauh terhubung ke Bandit ${String(targetLevel).padStart(2, '0')}!`);
+    this.openTerminalMode(targetLevel, true);
+  }
+
   private setStatus(msg: string) {
     this.statusMessage = msg;
     this.statusTimer = 4.2;
@@ -698,7 +835,7 @@ export class GameEngine {
       for (const drone of this.world.drones) {
         if (drone.destroyed) continue;
         if (drone.rig.root.position.distanceTo(this.playerPos) < 8.0) {
-          drone.stunTimer = 5.0;
+          drone.stunTimer = drone.stunDuration;
           drone.windupTimer = 0;
           drone.rig.stunSparkGroup.visible = true;
           drone.rig.eyeMat.color.setHex(0x38bdf8);
@@ -709,12 +846,12 @@ export class GameEngine {
       }
       for (const laser of this.world.lasers) {
         if (Math.abs(laser.zPos - this.playerPos.z) < 7.5) {
-          laser.disabledTimer = 5.0;
+          laser.disabledTimer = 4.5;
           laser.mesh.visible = false;
         }
       }
       if (stunned > 0) {
-        this.setStatus(`Pulsa EMP melumpuhkan ${stunned} Sentinel Drone selama 5 detik!`);
+        this.setStatus(`Pulsa EMP melumpuhkan ${stunned} Sentinel Drone!`);
       }
     }
   }
@@ -1024,7 +1161,25 @@ export class GameEngine {
     }
     if (e.code === 'Tab') {
       e.preventDefault();
-      this.openTerminalMode(this.findNearbyOrActiveLevel());
+      const nearby = this.findNearbyTerminalLevel(4.2);
+      if (nearby !== null) {
+        this.openTerminalMode(nearby);
+      } else {
+        audio.playError();
+        this.setStatus('Dekati komputer terminal terlebih dahulu untuk hack!');
+      }
+      return;
+    }
+    if (e.code === 'Digit1' && !e.repeat) {
+      this.triggerJammerItem();
+      return;
+    }
+    if (e.code === 'Digit2' && !e.repeat) {
+      this.triggerDestroyerItem();
+      return;
+    }
+    if (e.code === 'Digit3' && !e.repeat) {
+      this.triggerRemoteHackItem();
       return;
     }
 
@@ -1304,20 +1459,18 @@ export class GameEngine {
     this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.006, 5.5, 16);
   };
 
-  private findNearbyOrActiveLevel(): number {
-    if (this.world) {
-      let bestDist = 4.2;
-      let found: number | null = null;
-      for (const t of this.world.terminals) {
-        const d = t.position.distanceTo(this.playerPos);
-        if (d < bestDist) {
-          bestDist = d;
-          found = t.level;
-        }
+  private findNearbyTerminalLevel(maxDist = 4.2): number | null {
+    if (!this.world) return null;
+    let bestDist = maxDist;
+    let found: number | null = null;
+    for (const t of this.world.terminals) {
+      const d = t.position.distanceTo(this.playerPos);
+      if (d < bestDist) {
+        bestDist = d;
+        found = t.level;
       }
-      if (found !== null) return found;
     }
-    return this.activeLevel;
+    return found;
   }
 
   private tick = (now = performance.now()) => {
@@ -1540,6 +1693,9 @@ export class GameEngine {
       this.statusTimer -= dt;
       if (this.statusTimer <= 0) this.statusMessage = '';
     }
+    if (this.jammerTimer > 0) {
+      this.jammerTimer = Math.max(0, this.jammerTimer - dt);
+    }
     this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + dt * 9);
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
@@ -1584,14 +1740,13 @@ export class GameEngine {
 
     if (this.interactJustPressed) {
       this.interactJustPressed = false;
-      const nearby = this.findNearbyOrActiveLevel();
-      const node = this.world.terminals.find((t) => t.level === nearby);
-      if (node && node.position.distanceTo(this.playerPos) < 4.2) {
+      const nearby = this.findNearbyTerminalLevel(4.2);
+      if (nearby !== null) {
         this.openTerminalMode(nearby);
         return;
       } else {
-        this.openTerminalMode(this.activeLevel);
-        return;
+        audio.playError();
+        this.setStatus('Dekati komputer terminal terlebih dahulu untuk melakukan hack!');
       }
     }
 
@@ -1750,7 +1905,7 @@ export class GameEngine {
           this.playerVel.z = 0;
           if (!this.statusMessage) {
             this.setStatus(
-              `Gerbang terkunci! Selesaikan Bandit ${String(gate.levelRequired).padStart(2, '0')} di Terminal Laptop [E / Tab].`
+              `Gerbang terkunci! Dekati Komputer Bandit ${String(gate.levelRequired).padStart(2, '0')} lalu tekan HACK.`
             );
           }
         }
@@ -1888,7 +2043,7 @@ export class GameEngine {
         this.playerPos.y + 0.08 < ly + 0.14 &&
         this.playerPos.y + 1.54 > ly - 0.14
       ) {
-        this.damagePlayer(18);
+        this.damagePlayer(laser.damage);
       }
     }
 
@@ -1961,7 +2116,8 @@ export class GameEngine {
 
       const toPlayer = _moveVec.copy(this.playerPos).sub(dpos);
       const dist = toPlayer.length();
-      if (dist < 11.5) {
+      const isJammed = this.jammerTimer > 0;
+      if (!isJammed && dist < drone.detectRange) {
         const lookYaw = Math.atan2(toPlayer.x, toPlayer.z);
         drone.rig.root.rotation.y = lookYaw;
 
@@ -1969,7 +2125,7 @@ export class GameEngine {
           drone.cooldownTimer -= dt;
         } else if (drone.windupTimer <= 0) {
           // Visible windup telegraph!
-          drone.windupTimer = 0.65;
+          drone.windupTimer = drone.windupDuration;
           drone.rig.eyeMat.color.setHex(0xfbbf24);
           drone.rig.eyeMat.emissive.setHex(0xfbbf24);
         } else {
@@ -1977,18 +2133,23 @@ export class GameEngine {
           if (drone.windupTimer <= 0) {
             drone.rig.eyeMat.color.setHex(0xef4444);
             drone.rig.eyeMat.emissive.setHex(0xef4444);
-            drone.cooldownTimer = 1.9;
-            this.fireDroneBolt(dpos, this.playerPos);
+            drone.cooldownTimer = drone.fireCooldown;
+            this.fireDroneBolt(dpos, this.playerPos, drone.boltSpeed, drone.boltDamage);
           }
         }
       } else {
         drone.windupTimer = 0;
-        drone.rig.eyeMat.color.setHex(0xef4444);
-        drone.rig.eyeMat.emissive.setHex(0xef4444);
+        if (isJammed) {
+          drone.rig.eyeMat.color.setHex(0x818cf8);
+          drone.rig.eyeMat.emissive.setHex(0x6366f1);
+        } else {
+          drone.rig.eyeMat.color.setHex(0xef4444);
+          drone.rig.eyeMat.emissive.setHex(0xef4444);
+        }
       }
 
-      if (dist < 1.05 && Math.abs(this.playerPos.y - dpos.y) < 1.5) {
-        this.damagePlayer(15);
+      if (!isJammed && dist < 1.05 && Math.abs(this.playerPos.y - dpos.y) < 1.5) {
+        this.damagePlayer(drone.contactDamage);
       }
     }
 
@@ -2029,7 +2190,7 @@ export class GameEngine {
       ) {
         bolt.active = false;
         bolt.mesh.visible = false;
-        this.damagePlayer(14);
+        this.damagePlayer(bolt.damage);
         continue;
       }
       if (bolt.life <= 0) {
@@ -2046,15 +2207,34 @@ export class GameEngine {
         pk.collected = true;
         pk.rig.root.visible = false;
         audio.playPickup();
+        const burstColor =
+          pk.kind === 'emp'
+            ? 0x38bdf8
+            : pk.kind === 'shield'
+            ? 0x22c55e
+            : pk.kind === 'jammer'
+            ? 0xa855f7
+            : pk.kind === 'destroyer'
+            ? 0xf97316
+            : 0xfbbf24;
         if (pk.kind === 'emp') {
           this.empCharge = Math.min(this.maxEmpCharge, this.empCharge + 40);
           this.setStatus('+40% Energi EMP & +75 Skor!');
-        } else {
+        } else if (pk.kind === 'shield') {
           this.hp = Math.min(this.maxHp, this.hp + 25);
           this.setStatus('+25 Integritas Shield & +75 Skor!');
+        } else if (pk.kind === 'jammer') {
+          this.powerItems.jammer = Math.min(5, this.powerItems.jammer + 1);
+          this.setStatus('+1 Jammer Drone [1] (Anti-Deteksi Drone 10dtk)!');
+        } else if (pk.kind === 'destroyer') {
+          this.powerItems.destroyer = Math.min(5, this.powerItems.destroyer + 1);
+          this.setStatus('+1 Penghancur Drone Serta Merta [2]!');
+        } else {
+          this.powerItems.remoteHack = Math.min(5, this.powerItems.remoteHack + 1);
+          this.setStatus('+1 Item Hack Dari Jauh [3]!');
         }
         this.score += 75;
-        this.spawnBurst(pk.position, pk.kind === 'emp' ? 0x38bdf8 : 0x22c55e, 10);
+        this.spawnBurst(pk.position, burstColor, 10);
       }
     }
 
@@ -2142,16 +2322,22 @@ export class GameEngine {
     this.keyLight.target.position.copy(this.playerPos);
   }
 
-  private fireDroneBolt(fromPos: THREE.Vector3, targetPos: THREE.Vector3) {
+  private fireDroneBolt(
+    fromPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    boltSpeed = 11.5,
+    boltDamage = 14
+  ) {
     for (const b of this.bolts) {
       if (!b.active) {
         b.active = true;
-        b.life = 2.4;
+        b.life = 2.6;
+        b.damage = boltDamage;
         b.pos.set(fromPos.x, fromPos.y + 1.4, fromPos.z);
         b.vel
           .set(targetPos.x - fromPos.x, targetPos.y + 0.9 - (fromPos.y + 1.4), targetPos.z - fromPos.z)
           .normalize()
-          .multiplyScalar(11.5);
+          .multiplyScalar(boltSpeed);
         b.mesh.position.copy(b.pos);
         b.mesh.visible = true;
         break;
@@ -2244,16 +2430,10 @@ export class GameEngine {
     if (!force && this.phase === 'title') return;
     this.lastHudPush = performance.now();
 
-    let nearbyNodeLevel: number | null = null;
+    const nearbyNodeLevel = this.findNearbyTerminalLevel(4.2);
     let nearbyGateBlocked = false;
 
     if (this.world) {
-      for (const t of this.world.terminals) {
-        if (t.position.distanceTo(this.playerPos) < 4.2) {
-          nearbyNodeLevel = t.level;
-          break;
-        }
-      }
       for (const g of this.world.gates) {
         if (!this.clearedLevels.has(g.levelRequired) && Math.abs(g.zPos - this.playerPos.z) < 2.5) {
           nearbyGateBlocked = true;
@@ -2279,6 +2459,8 @@ export class GameEngine {
       nearbyGateBlocked,
       statusMessage: this.statusMessage,
       muted: audio.isMuted(),
+      jammerTimeLeft: this.jammerTimer,
+      items: { ...this.powerItems },
       fps: this.currentFps,
       minimap: this.world
         ? {

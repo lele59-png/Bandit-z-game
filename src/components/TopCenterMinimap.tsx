@@ -152,7 +152,16 @@ export const TopCenterMinimap: React.FC<TopCenterMinimapProps> = ({
       const sx = toScreenX(pk.x);
       const sy = toScreenY(pk.z);
       if (sx < -6 || sx > cssW + 6 || sy < -6 || sy > cssH + 6) continue;
-      ctx.fillStyle = pk.kind === 'emp' ? '#22d3ee' : '#34d399';
+      ctx.fillStyle =
+        pk.kind === 'emp'
+          ? '#22d3ee'
+          : pk.kind === 'shield'
+          ? '#34d399'
+          : pk.kind === 'jammer'
+          ? '#a855f7'
+          : pk.kind === 'destroyer'
+          ? '#f97316'
+          : '#fbbf24';
       ctx.beginPath();
       ctx.moveTo(sx, sy - 3);
       ctx.lineTo(sx + 3, sy);

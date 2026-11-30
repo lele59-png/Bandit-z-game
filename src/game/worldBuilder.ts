@@ -10,7 +10,7 @@ import {
   createServerTerminalNodeModel,
 } from './models';
 import { ProceduralTexturePack } from './textures';
-import { SectorConfig } from './types';
+import { PickupKind, SectorConfig } from './types';
 
 export interface PlatformBox {
   minX: number;
@@ -43,6 +43,13 @@ export interface WorldDrone {
   patrolAmp: number;
   phase: number;
   speed: number;
+  detectRange: number;
+  fireCooldown: number;
+  windupDuration: number;
+  boltSpeed: number;
+  boltDamage: number;
+  contactDamage: number;
+  stunDuration: number;
   stunTimer: number;
   windupTimer: number;
   cooldownTimer: number;
@@ -61,6 +68,7 @@ export interface WorldLaser {
   ampY: number;
   speed: number;
   phase: number;
+  damage: number;
   disabledTimer: number;
 }
 
@@ -68,7 +76,7 @@ export interface WorldPickup {
   rig: PickupRig;
   position: THREE.Vector3;
   collected: boolean;
-  kind: 'shield' | 'emp';
+  kind: PickupKind;
 }
 
 export interface BuiltSectorWorld {
@@ -367,16 +375,25 @@ export function buildSectorWorld(
 
   for (let idx = 0; idx < levelCount; idx++) {
     const lvl = startLvl + idx;
+    const diff = lvl / 33; // 0.0 (Bandit 00) -> 1.0 (Bandit 33)
     const zoneZ = -idx * segmentLen - 8;
     const sideShift = idx % 2 === 0 ? -11.5 : 11.5;
 
+    // Escalating platform heights & narrower tactical footholds (always <= 1.45m step delta so 1.84m jump reaches cleanly)
+    const stepCrateH = 1.05 + diff * 0.32;
+    const mainPlatH = 1.8 + diff * 0.65;
+    const mainPlatW = Math.max(5.4, 7.6 - diff * 1.8);
+    const mainPlatD = Math.max(5.0, 6.8 - diff * 1.4);
+
     if (idx > 0) {
-      addPlatform(-sideShift * 0.72, 0, zoneZ + 14.0, 5.2, 1.15, 4.4, crateMat);
-      addPlatform(sideShift * 0.85, 0, zoneZ + 4.0, 7.6, 1.95, 6.8, bridgeMat);
-      addPlatform(-sideShift * 1.45, 0, zoneZ - 4.0, 4.4, 1.45, 4.6, crateMat);
+      addPlatform(-sideShift * 0.72, 0, zoneZ + 14.0, Math.max(3.8, 5.2 - diff * 1.2), stepCrateH, 4.4, crateMat);
+      addPlatform(sideShift * 0.85, 0, zoneZ + 4.0, mainPlatW, mainPlatH, mainPlatD, bridgeMat);
+      // Mid-step crate adjacent to main platform so taller mainPlatH (up to 2.45m) is always reachable in 2 hops
+      addPlatform(sideShift * 0.25, 0, zoneZ + 7.6, 3.6, 1.25, 3.4, crateMat);
+      addPlatform(-sideShift * 1.45, 0, zoneZ - 4.0, 4.2, 1.35 + diff * 0.25, 4.4, crateMat);
       // Flanking cover bunker & mid-corridor catwalk step
-      addPlatform(0, 0, zoneZ + 11.5, 4.2, 1.2, 2.8, bridgeMat);
-      addPlatform(sideShift * 1.48, 0, zoneZ - 8.5, 4.0, 1.1, 4.0, crateMat);
+      addPlatform(0, 0, zoneZ + 11.5, Math.max(3.0, 4.2 - diff * 0.9), 1.2, 2.8, bridgeMat);
+      addPlatform(sideShift * 1.48, 0, zoneZ - 8.5, 3.8, 1.15, 3.8, crateMat);
     } else {
       addPlatform(-11.2, 0, zoneZ + 8.5, 4.8, 1.05, 4.4, crateMat);
       addPlatform(12.2, 0, zoneZ + 3.0, 5.4, 1.45, 5.0, bridgeMat);
@@ -384,10 +401,10 @@ export function buildSectorWorld(
       addPlatform(-16.5, 0, zoneZ - 5.5, 4.4, 1.25, 4.2, bridgeMat);
     }
 
-    // Terminal Station
-    const termOnPlatform = idx > 0 && idx % 2 === 1;
+    // Terminal Station (higher levels place more terminals on guarded elevated platforms)
+    const termOnPlatform = idx > 0 && (idx % 2 === 1 || lvl >= 16);
     const termX = termOnPlatform ? sideShift * 0.85 : -sideShift * 0.95;
-    const termY = termOnPlatform ? 1.95 : 0;
+    const termY = termOnPlatform ? mainPlatH : 0;
     const termZ = zoneZ + (termOnPlatform ? 4.0 : -1.5);
 
     const termRig = createServerTerminalNodeModel(textures, sector.accentColor);
@@ -399,7 +416,7 @@ export function buildSectorWorld(
     // Floor braided power cable conduit connecting Terminal station to corridor edge
     const edgeX = termX > 0 ? arenaHalfW - 0.5 : -arenaHalfW + 0.5;
     const cableStartX = termOnPlatform
-      ? termX + (termX > 0 ? 3.8 : -3.8)
+      ? termX + (termX > 0 ? mainPlatW * 0.5 : -mainPlatW * 0.5)
       : termX;
     const spanLen = Math.max(0.5, Math.abs(edgeX - cableStartX));
     const cableGeo = new THREE.CylinderGeometry(0.06, 0.06, spanLen, 8);
@@ -443,15 +460,19 @@ export function buildSectorWorld(
       openProgress: isCleared ? 1 : 0,
     });
 
-    // Sweeping Laser Hazard with Grounded Physical Emitter Pylons
-    if (idx > 0 || sector.id > 1) {
-      const halfSpanX = 14.5;
-      const lz = zoneZ + 10.0;
-
+    // Escalating Sweeping Laser Hazards (0 on lvl 0, 1 on lvl 1-6, 2 on lvl 7-20, 3 on lvl 21-33)
+    const addLaserBeam = (
+      lz: number,
+      baseY: number,
+      ampY: number,
+      speedMult: number,
+      phaseOffset: number
+    ) => {
+      const halfSpanX = Math.min(arenaHalfW - 1.2, 13.5 + diff * 10.0);
       for (const sx of [-halfSpanX, halfSpanX]) {
-        const pylonGeo = new THREE.CylinderGeometry(0.16, 0.22, 1.9, 10);
+        const pylonGeo = new THREE.CylinderGeometry(0.16, 0.22, 2.05, 10);
         const pylon = new THREE.Mesh(pylonGeo, emitterMat);
-        pylon.position.set(sx, 0.95, lz);
+        pylon.position.set(sx, 1.025, lz);
         pylon.castShadow = true;
         group.add(pylon);
         disposableGeos.push(pylonGeo);
@@ -460,12 +481,11 @@ export function buildSectorWorld(
       const laserGeo = new THREE.CylinderGeometry(0.055, 0.055, halfSpanX * 2, 10);
       laserGeo.rotateZ(Math.PI / 2);
       const laserMat = new THREE.MeshBasicMaterial({
-        color: 0xf43f5e,
+        color: lvl >= 21 ? 0xfb7185 : 0xf43f5e,
         transparent: true,
         opacity: 0.92,
       });
       const laserMesh = new THREE.Mesh(laserGeo, laserMat);
-      const baseY = 0.75 + (idx % 2) * 0.4;
       laserMesh.position.set(0, baseY, lz);
       group.add(laserMesh);
       disposableGeos.push(laserGeo);
@@ -476,45 +496,74 @@ export function buildSectorWorld(
         baseY,
         zPos: lz,
         halfSpanX,
-        ampY: 0.65,
-        speed: sector.laserSpeed,
-        phase: idx * 1.3,
+        ampY,
+        speed: (sector.laserSpeed + lvl * 0.085) * speedMult,
+        phase: idx * 1.3 + phaseOffset,
+        damage: Math.round(14 + diff * 16),
         disabledTimer: 0,
+      });
+    };
+
+    if (lvl >= 1 && lvl <= 6) {
+      addLaserBeam(zoneZ + 10.0, 0.75 + (idx % 2) * 0.4, 0.65, 1.0, 0);
+    } else if (lvl >= 7 && lvl <= 20) {
+      addLaserBeam(zoneZ + 12.0, 0.85, 0.72, 1.0, 0);
+      addLaserBeam(zoneZ - 9.0, 1.15, 0.8, 1.15, Math.PI * 0.7);
+    } else if (lvl >= 21) {
+      addLaserBeam(zoneZ + 13.0, 0.82, 0.76, 1.05, 0);
+      addLaserBeam(zoneZ + 0.5, 1.28, 0.88, 1.22, Math.PI * 0.55);
+      addLaserBeam(zoneZ - 11.5, 0.92, 0.82, 1.18, Math.PI * 1.2);
+    }
+
+    // Escalating Patrol Sentinel Drones (1 on lvl 0-6, 2 on lvl 7-20, 3 on lvl 21-33)
+    const droneCount = lvl >= 21 ? 3 : lvl >= 7 ? 2 : 1;
+    const droneOffsets: { x: number; z: number; axis: 'x' | 'z'; amp: number }[] = [
+      { x: idx % 2 === 0 ? 6.5 : -6.5, z: zoneZ + 2.5, axis: idx % 2 === 0 ? 'x' : 'z', amp: 10.0 },
+      { x: idx % 2 === 0 ? -7.5 : 7.5, z: zoneZ - 11.0, axis: idx % 2 === 0 ? 'z' : 'x', amp: 7.5 },
+      { x: 0, z: zoneZ + 13.5, axis: 'x', amp: 12.0 },
+    ];
+
+    for (let dIdx = 0; dIdx < droneCount; dIdx++) {
+      const cfg = droneOffsets[dIdx];
+      const droneRig = createSentinelDroneModel(textures);
+      const droneScale = 1 + diff * 0.16 + (dIdx === 2 ? 0.08 : 0);
+      droneRig.root.scale.setScalar(droneScale);
+      const droneHome = new THREE.Vector3(cfg.x, 0, cfg.z);
+      droneRig.root.position.copy(droneHome);
+      group.add(droneRig.root);
+
+      const maxHp = Math.round((80 + lvl * 4.2) * (dIdx === 2 ? 1.15 : 1.0));
+      drones.push({
+        rig: droneRig,
+        homePos: droneHome,
+        patrolAxis: cfg.axis,
+        patrolAmp: cfg.amp,
+        phase: idx * 1.1 + dIdx * 2.1,
+        speed: sector.droneSpeed + lvl * 0.1 + dIdx * 0.35,
+        detectRange: 9.5 + diff * 7.0,
+        fireCooldown: Math.max(0.85, 2.35 - diff * 1.4),
+        windupDuration: Math.max(0.36, 0.85 - diff * 0.47),
+        boltSpeed: 9.5 + diff * 8.0,
+        boltDamage: Math.round(10 + diff * 14),
+        contactDamage: Math.round(12 + diff * 12),
+        stunDuration: Math.max(3.0, 5.0 - diff * 1.9),
+        stunTimer: 0,
+        windupTimer: 0,
+        cooldownTimer: 0,
+        hp: maxHp,
+        maxHp,
+        destroyed: false,
+        hitFlashTimer: 0,
+        knockbackVel: new THREE.Vector3(),
       });
     }
 
-    // Patrol Sentinel Drone
-    const droneRig = createSentinelDroneModel(textures);
-    const droneHome = new THREE.Vector3(
-      idx % 2 === 0 ? 6.5 : -6.5,
-      0,
-      zoneZ + 2.5
-    );
-    droneRig.root.position.copy(droneHome);
-    group.add(droneRig.root);
-
-    drones.push({
-      rig: droneRig,
-      homePos: droneHome,
-      patrolAxis: idx % 2 === 0 ? 'x' : 'z',
-      patrolAmp: 10.5,
-      phase: idx * 1.1,
-      speed: sector.droneSpeed,
-      stunTimer: 0,
-      windupTimer: 0,
-      cooldownTimer: 0,
-      hp: 100,
-      maxHp: 100,
-      destroyed: false,
-      hitFlashTimer: 0,
-      knockbackVel: new THREE.Vector3(),
-    });
-
     // Energy / EMP Pickup
-    const pickupKind = idx % 2 === 0 ? 'emp' : 'shield';
-    const pickupRig = createPickupModel(pickupKind === 'emp' ? 0x38bdf8 : 0x22c55e);
+    const sustainKind: PickupKind = idx % 2 === 0 ? 'emp' : 'shield';
+    const sustainColor = sustainKind === 'emp' ? 0x38bdf8 : 0x22c55e;
+    const pickupRig = createPickupModel(sustainColor, sustainKind);
     const px = idx === 0 ? -11.2 : -sideShift * 0.72;
-    const py = idx === 0 ? 1.05 : 1.15;
+    const py = idx === 0 ? 1.05 : stepCrateH;
     const pz = idx === 0 ? zoneZ + 8.5 : zoneZ + 14.0;
     pickupRig.root.position.set(px, py, pz);
     group.add(pickupRig.root);
@@ -523,7 +572,30 @@ export function buildSectorWorld(
       rig: pickupRig,
       position: new THREE.Vector3(px, py + 0.8, pz),
       collected: false,
-      kind: pickupKind,
+      kind: sustainKind,
+    });
+
+    // Tactical Power Item Pickup (Jammer Drone / Penghancur Drone / Hack Dari Jauh)
+    const powerCycle: PickupKind[] = ['jammer', 'destroyer', 'remote_hack'];
+    const powerKind = powerCycle[lvl % powerCycle.length];
+    const powerColor =
+      powerKind === 'jammer'
+        ? 0xa855f7
+        : powerKind === 'destroyer'
+        ? 0xf97316
+        : 0xfbbf24;
+    const powerRig = createPickupModel(powerColor, powerKind);
+    const pwx = idx === 0 ? 12.2 : sideShift * 1.48;
+    const pwy = idx === 0 ? 1.45 : 1.15;
+    const pwz = idx === 0 ? zoneZ + 3.0 : zoneZ - 8.5;
+    powerRig.root.position.set(pwx, pwy, pwz);
+    group.add(powerRig.root);
+
+    pickups.push({
+      rig: powerRig,
+      position: new THREE.Vector3(pwx, pwy + 0.8, pwz),
+      collected: false,
+      kind: powerKind,
     });
   }
 

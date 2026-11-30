@@ -536,6 +536,18 @@ export default function App() {
     engineRef.current?.triggerMeleeAttack();
   }, []);
 
+  const handleUseJammer = useCallback(() => {
+    engineRef.current?.triggerJammerItem();
+  }, []);
+
+  const handleUseDestroyer = useCallback(() => {
+    engineRef.current?.triggerDestroyerItem();
+  }, []);
+
+  const handleUseRemoteHack = useCallback(() => {
+    engineRef.current?.triggerRemoteHackItem();
+  }, []);
+
   const handleOpenMultiplayer = useCallback(() => {
     setMpError(null);
     setMultiplayerOpen(true);
@@ -704,6 +716,9 @@ export default function App() {
             onEmp={handleEmp}
             onInteract={handleInteract}
             onAttack={handleAttack}
+            onUseJammer={handleUseJammer}
+            onUseDestroyer={handleUseDestroyer}
+            onUseRemoteHack={handleUseRemoteHack}
           />
         )}
 
